@@ -2,7 +2,7 @@
 
 本文只记录安装流程和常用命令。以下命令默认在项目根目录执行。
 
-文档导航：[中文首页](README_CN.md) | [中文完整说明](READMORE_CN.md) | [使用手册](USAGE_CN.md) | [实现总结](summary.md) | [前端说明](../frontend/README.md) | [英文首页](../README.md)。
+文档导航：[中文首页](https://github.com/NyaCcR/NyaGallery/blob/main/docs/README_CN.md) | [中文完整说明](/internals/readmore) | [使用手册](/guide/usage) | [实现总结](/internals/architecture) | [前端说明](https://github.com/NyaCcR/NyaGallery/blob/main/frontend/README.md) | [英文首页](https://github.com/NyaCcR/NyaGallery/blob/main/README.md)。
 
 ## 1. 准备环境
 

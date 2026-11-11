@@ -1,6 +1,6 @@
 # NyaGallery 配置与解析规则
 
-配置模板为仓库根目录的 [`config.example.toml`](../config.example.toml)。运行时可通过 `--config` 或 `NYAGALLERY_CONFIG` 指定文件；若两者都没有，程序只会读取当前目录下的 `nyagallery.toml`（不存在则使用默认值）。TOML 由 Python `tomllib` 解析，类型错误不会被当作字符串静默接受。
+配置模板为仓库根目录的 [`config.example.toml`](https://github.com/NyaCcR/NyaGallery/blob/main/config.example.toml)。运行时可通过 `--config` 或 `NYAGALLERY_CONFIG` 指定文件；若两者都没有，程序只会读取当前目录下的 `nyagallery.toml`（不存在则使用默认值）。TOML 由 Python `tomllib` 解析，类型错误不会被当作字符串静默接受。
 
 ## 1. 覆盖优先级
 

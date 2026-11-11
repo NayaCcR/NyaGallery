@@ -2,7 +2,7 @@
 
 本文档面向本地开发和自部署使用，覆盖后端、前端、Pixiv 同步、媒体缓存、用户权限和常见维护流程。
 
-文档导航：[中文首页](README_CN.md) | [中文完整说明](READMORE_CN.md) | [快速启动](QUICKSTART_CN.md) | [实现总结](summary.md) | [前端说明](../frontend/README.md) | [英文首页](../README.md)。
+文档导航：[中文首页](https://github.com/NyaCcR/NyaGallery/blob/main/docs/README_CN.md) | [中文完整说明](/internals/readmore) | [快速启动](/guide/quickstart) | [实现总结](/internals/architecture) | [前端说明](https://github.com/NyaCcR/NyaGallery/blob/main/frontend/README.md) | [英文首页](https://github.com/NyaCcR/NyaGallery/blob/main/README.md)。
 
 ## 1. 环境要求
 
