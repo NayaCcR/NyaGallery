@@ -1,0 +1,19 @@
+{
+  "name": "nyagallery-docs",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.13.1",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "docs:gen": "python scripts/gen_reference.py",
+    "docs:gen:check": "python scripts/gen_reference.py --check",
+    "docs:dev": "python scripts/gen_reference.py && vitepress dev",
+    "docs:build": "python scripts/gen_reference.py && vitepress build",
+    "docs:preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4"
+  }
+}

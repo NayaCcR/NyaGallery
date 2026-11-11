@@ -1,0 +1,21 @@
+/*
+ * 品牌配色对齐。
+ *
+ * 取值来自前端 frontend/src/app/globals.css 里的 HSL token
+ * （亮色 --primary: 191 82% 36%，暗色 --primary: 190 72% 53%），
+ * 转换成 VitePress 的 --vp-c-brand 系列变量。只改颜色，不改布局。
+ */
+
+:root {
+  --vp-c-brand-1: hsl(191 82% 30%);
+  --vp-c-brand-2: hsl(191 82% 36%);
+  --vp-c-brand-3: hsl(191 78% 44%);
+  --vp-c-brand-soft: hsl(191 60% 92%);
+}
+
+.dark {
+  --vp-c-brand-1: hsl(190 72% 62%);
+  --vp-c-brand-2: hsl(190 72% 53%);
+  --vp-c-brand-3: hsl(190 70% 46%);
+  --vp-c-brand-soft: hsl(190 40% 22%);
+}
