@@ -100,6 +100,27 @@ class PluginRegistry:
             plugin.enabled = False
             self.persist()
 
+    def unregister(self, name: str) -> None:
+        plugin = self._plugins.get(name)
+        if plugin is None:
+            return
+        dependents = [
+            item.manifest.name
+            for item in self._plugins.values()
+            if item.enabled and name in item.manifest.dependencies
+        ]
+        if dependents:
+            raise RuntimeError(f"plugin has enabled dependents: {dependents}")
+        if plugin.enabled:
+            self.disable(name)
+        del self._plugins[name]
+        self.persist()
+
+    def replace(self, name: str, replacement: RegisteredPlugin) -> None:
+        replacement.manifest.validate(core_version=self.core_version, granted_permissions=self.permissions)
+        self._plugins[name] = replacement
+        self.persist()
+
     def snapshot(self) -> list[dict[str, object]]:
         return [{**plugin.manifest.to_dict(), "enabled": plugin.enabled} for plugin in self._plugins.values()]
 
