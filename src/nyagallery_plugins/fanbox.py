@@ -82,25 +82,25 @@ from typing import (
     Annotated,
 )
 
-from nyagallery.plugin_host import PluginContext, PluginInfo
-from nyagallery.plugins import PluginManifest
-from nyagallery.app import (
+from nyagallery.plugin_api import (
     ApiPrincipal,
     DbSession,
     UploadPrincipal,
     ViewPrincipal,
-    _asset_original_size,
-    _commit_pixiv_log_update,
-    _generate_cache_and_refresh_asset,
-    _is_admin_principal,
-    _model_dump,
-    _require_self_or_admin,
-    _save_catalog,
-    _schedule_background_task,
-    _storage_strategy_items,
-    _sync_asset_keys,
-    _update_pixiv_log,
+    asset_original_size as _asset_original_size,
+    commit_sync_log_update as _commit_pixiv_log_update,
+    generate_cache_and_refresh_asset as _generate_cache_and_refresh_asset,
+    is_admin_principal as _is_admin_principal,
+    model_dump as _model_dump,
+    require_self_or_admin as _require_self_or_admin,
+    save_catalog as _save_catalog,
+    schedule_background_task as _schedule_background_task,
+    storage_strategy_items as _storage_strategy_items,
+    sync_asset_keys as _sync_asset_keys,
+    update_sync_log as _update_pixiv_log,
 )
+from nyagallery.plugin_host import PluginContext, PluginInfo
+from nyagallery.plugins import PluginManifest
 
 
 class FanboxSessionCreate(BaseModel):
@@ -493,16 +493,14 @@ class FanboxPlugin:
     info = PluginInfo(title='FANBOX', description='FANBOX creator / post sync including attachments; sessions can be exchanged from a Pixiv cookie.', official=True, provides_sections=('fanbox',))
 
     def setup(self, ctx: PluginContext) -> None:
-        state = ctx.app_state
-        app = ctx._host.app  # official plugins share the app object (lifespan / state access)
-        router = ctx.router()
-        storage = state.storage
-        catalog = state.catalog
-        session_factory = state.session_factory
+        router = ctx.routes.router()
+        storage = ctx.storage.raw
+        catalog = ctx.assets.catalog
+        session_factory = ctx.jobs.session_factory
 
         @router.get("/api/sync/fanbox/config")
-        def api_fanbox_config(request: Request, _principal: UploadPrincipal) -> dict[str, object]:
-            state_config: NyaGalleryConfig = request.app.state.nyagallery.config
+        def api_fanbox_config(_principal: UploadPrincipal) -> dict[str, object]:
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             return {
                 "session_configured": bool(state_config.fanbox.session_id),
                 "default_request_delay_seconds": state_config.fanbox.default_request_delay_seconds,
@@ -544,7 +542,7 @@ class FanboxPlugin:
             http_request: Request,
         ) -> dict[str, object]:
             """Completes the Fanbox login chain from a Pixiv cookie and optionally stores the resulting session."""
-            state_config: NyaGalleryConfig = http_request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             cookie = (request.cookie or "").strip()
             if request.pixiv_cookie_id is not None:
                 if not _is_admin_principal(principal) and not pixiv_cookie_belongs_to_user(
@@ -611,7 +609,7 @@ class FanboxPlugin:
             principal: UploadPrincipal,
             http_request: Request,
         ) -> dict[str, object]:
-            state_config: NyaGalleryConfig = http_request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             handle = normalize_creator_id(creator_id)
             if not handle:
                 raise HTTPException(status_code=400, detail="a valid Fanbox creator id is required")
@@ -657,7 +655,7 @@ class FanboxPlugin:
             principal: UploadPrincipal,
             http_request: Request,
         ) -> dict[str, object]:
-            state_config: NyaGalleryConfig = http_request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             targets = _fanbox_batch_targets(request.targets)
             if not targets:
                 raise HTTPException(status_code=400, detail="at least one Fanbox post URL or id is required")

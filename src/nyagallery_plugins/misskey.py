@@ -78,26 +78,26 @@ from typing import (
     Annotated,
 )
 
-from nyagallery.plugin_host import PluginContext, PluginInfo
-from nyagallery.plugins import PluginManifest
-from nyagallery.app import (
+from nyagallery.plugin_api import (
     ApiPrincipal,
     DbSession,
     UploadPrincipal,
     ViewPrincipal,
-    _asset_original_size,
-    _commit_pixiv_log_update,
-    _generate_cache_and_refresh_asset,
-    _is_admin_principal,
-    _model_dump,
-    _require_self_or_admin,
-    _save_catalog,
-    _schedule_background_task,
-    _set_synced_assets_public,
-    _storage_strategy_items,
-    _sync_asset_keys,
-    _update_pixiv_log,
+    asset_original_size as _asset_original_size,
+    commit_sync_log_update as _commit_pixiv_log_update,
+    generate_cache_and_refresh_asset as _generate_cache_and_refresh_asset,
+    is_admin_principal as _is_admin_principal,
+    model_dump as _model_dump,
+    require_self_or_admin as _require_self_or_admin,
+    save_catalog as _save_catalog,
+    schedule_background_task as _schedule_background_task,
+    set_synced_assets_public as _set_synced_assets_public,
+    storage_strategy_items as _storage_strategy_items,
+    sync_asset_keys as _sync_asset_keys,
+    update_sync_log as _update_pixiv_log,
 )
+from nyagallery.plugin_host import PluginContext, PluginInfo
+from nyagallery.plugins import PluginManifest
 
 
 class MisskeyTokenCreate(BaseModel):
@@ -459,16 +459,14 @@ class MisskeyPlugin:
     info = PluginInfo(title='Misskey', description='Misskey user sync (media to the gallery, notes to posts) with saved access tokens.', official=True, provides_sections=('misskey',))
 
     def setup(self, ctx: PluginContext) -> None:
-        state = ctx.app_state
-        app = ctx._host.app  # official plugins share the app object (lifespan / state access)
-        router = ctx.router()
-        storage = state.storage
-        catalog = state.catalog
-        session_factory = state.session_factory
+        router = ctx.routes.router()
+        storage = ctx.storage.raw
+        catalog = ctx.assets.catalog
+        session_factory = ctx.jobs.session_factory
 
         @router.get("/api/sync/misskey/config")
-        def api_misskey_config(request: Request, _principal: UploadPrincipal) -> dict[str, object]:
-            state_config: NyaGalleryConfig = request.app.state.nyagallery.config
+        def api_misskey_config(_principal: UploadPrincipal) -> dict[str, object]:
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             return {
                 "host": normalize_misskey_host(state_config.misskey.host),
                 "token_configured": bool(state_config.misskey.token),
@@ -509,7 +507,7 @@ class MisskeyPlugin:
             principal: UploadPrincipal,
             http_request: Request,
         ) -> dict[str, object]:
-            state_config: NyaGalleryConfig = http_request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             try:
                 resolved = _resolve_misskey_request(
                     request,

@@ -109,28 +109,28 @@ from urllib.parse import (
     urlparse,
 )
 
-from nyagallery.plugin_host import PluginContext, PluginInfo
-from nyagallery.plugins import PluginManifest
-from nyagallery.app import (
+from nyagallery.plugin_api import (
     AdminPrincipal,
     ApiPrincipal,
-    AppState,
+    CredentialService,
     DbSession,
     UploadPrincipal,
-    _asset_original_size,
-    _clip_log_text,
-    _commit_pixiv_log_update,
-    _generate_cache_and_refresh_asset,
-    _is_admin_principal,
-    _model_dump,
-    _require_self_or_admin,
-    _save_catalog,
-    _schedule_background_task,
-    _set_synced_assets_public,
-    _storage_strategy_items,
-    _sync_asset_keys,
-    _update_pixiv_log,
+    asset_original_size as _asset_original_size,
+    clip_log_text as _clip_log_text,
+    commit_sync_log_update as _commit_pixiv_log_update,
+    generate_cache_and_refresh_asset as _generate_cache_and_refresh_asset,
+    is_admin_principal as _is_admin_principal,
+    model_dump as _model_dump,
+    require_self_or_admin as _require_self_or_admin,
+    save_catalog as _save_catalog,
+    schedule_background_task as _schedule_background_task,
+    set_synced_assets_public as _set_synced_assets_public,
+    storage_strategy_items as _storage_strategy_items,
+    sync_asset_keys as _sync_asset_keys,
+    update_sync_log as _update_pixiv_log,
 )
+from nyagallery.plugin_host import PluginContext, PluginInfo
+from nyagallery.plugins import PluginManifest
 
 
 class PixivTokenCreate(BaseModel):
@@ -218,7 +218,7 @@ class PixivSessionExchangeRequest(BaseModel):
 
 
 def _run_visible_pixiv_login_session(
-    state: AppState,
+    credentials: CredentialService,
     session_id: str,
     username: str | None,
     password: str | None,
@@ -254,8 +254,8 @@ def _run_visible_pixiv_login_session(
             "error": str(exc),
         }
     update["updated_at"] = time.time()
-    with state.pixiv_login_lock:
-        session = state.pixiv_login_sessions.get(session_id)
+    with credentials.pixiv_login_lock:
+        session = credentials.pixiv_login_sessions.get(session_id)
         if session is not None:
             session.update(update)
 
@@ -968,12 +968,10 @@ class PixivPlugin:
     info = PluginInfo(title='Pixiv', description='Pixiv artwork / user / bookmark sync, OAuth / token / cookie credentials, preview and sync logs.', official=True, provides_sections=('pixiv',))
 
     def setup(self, ctx: PluginContext) -> None:
-        state = ctx.app_state
-        app = ctx._host.app  # official plugins share the app object (lifespan / state access)
-        router = ctx.router()
-        storage = state.storage
-        catalog = state.catalog
-        session_factory = state.session_factory
+        router = ctx.routes.router()
+        storage = ctx.storage.raw
+        catalog = ctx.assets.catalog
+        session_factory = ctx.jobs.session_factory
 
         @router.get("/api/sync/pixiv/logs")
         def api_pixiv_logs(
@@ -1010,7 +1008,7 @@ class PixivPlugin:
 
         @router.get("/api/sync/pixiv/config")
         def api_pixiv_config(request: Request, _principal: UploadPrincipal) -> dict[str, object]:
-            state_config: NyaGalleryConfig = request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             configured_token = bool(state_config.pixiv.refresh_token)
             env_token = bool(os.environ.get("PIXIV_REFRESH_TOKEN"))
             browser_login_available = importlib.util.find_spec("gppt") is not None
@@ -1059,7 +1057,7 @@ class PixivPlugin:
             http_request: Request,
             _principal: AdminPrincipal,
         ) -> dict[str, object]:
-            state_config: NyaGalleryConfig = http_request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             proxy_url = network_proxy_for(state_config, "pixiv")
             try:
                 token = exchange_pixiv_oauth_code(
@@ -1083,7 +1081,7 @@ class PixivPlugin:
             http_request: Request,
             _principal: AdminPrincipal,
         ) -> dict[str, object]:
-            state_config: NyaGalleryConfig = http_request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             proxy_url = network_proxy_for(state_config, "pixiv")
             try:
                 token = get_pixiv_refresh_token_with_browser_worker(
@@ -1118,19 +1116,19 @@ class PixivPlugin:
                 "user": None,
                 "error": None,
             }
-            with app.state.nyagallery.pixiv_login_lock:
-                _prune_pixiv_login_sessions(app.state.nyagallery.pixiv_login_sessions)
-                app.state.nyagallery.pixiv_login_sessions[session_id] = session
+            with ctx.credentials.pixiv_login_lock:
+                _prune_pixiv_login_sessions(ctx.credentials.pixiv_login_sessions)
+                ctx.credentials.pixiv_login_sessions[session_id] = session
 
             thread = threading.Thread(
                 target=_run_visible_pixiv_login_session,
                 args=(
-                    app.state.nyagallery,
+                    ctx.credentials,
                     session_id,
                     (payload.username or "").strip() or None,
                     payload.password or None,
                     payload.timeout_seconds,
-                    network_proxy_for(app.state.nyagallery.config, "pixiv"),
+                    ctx.credentials.network_proxy("pixiv"),
                 ),
                 daemon=True,
             )
@@ -1139,9 +1137,9 @@ class PixivPlugin:
 
         @router.get("/api/sync/pixiv/oauth/visible/{session_id}")
         def api_pixiv_oauth_visible_status(session_id: str, _principal: AdminPrincipal) -> dict[str, object]:
-            with app.state.nyagallery.pixiv_login_lock:
-                _prune_pixiv_login_sessions(app.state.nyagallery.pixiv_login_sessions)
-                session = app.state.nyagallery.pixiv_login_sessions.get(session_id)
+            with ctx.credentials.pixiv_login_lock:
+                _prune_pixiv_login_sessions(ctx.credentials.pixiv_login_sessions)
+                session = ctx.credentials.pixiv_login_sessions.get(session_id)
                 if session is None:
                     raise HTTPException(status_code=404, detail="Pixiv login session not found")
                 return _pixiv_login_session_public(session)
@@ -1154,7 +1152,7 @@ class PixivPlugin:
             db: DbSession,
             principal: ApiPrincipal,
         ) -> dict[str, object]:
-            state_config: NyaGalleryConfig = http_request.app.state.nyagallery.config
+            state_config: NyaGalleryConfig = ctx.credentials.core_config
             proxy_url = network_proxy_for(state_config, "pixiv")
             try:
                 token = get_pixiv_refresh_token_with_cookie_worker(
@@ -1207,7 +1205,7 @@ class PixivPlugin:
             if not pids:
                 raise HTTPException(status_code=422, detail="no valid pixiv ids")
             try:
-                _apply_pixiv_proxy_config(request, http_request.app.state.nyagallery.config)
+                _apply_pixiv_proxy_config(request, ctx.credentials.core_config)
                 _resolve_saved_pixiv_token(request, db, principal, http_request)
                 _resolve_saved_pixiv_cookie(request, db, principal, http_request)
                 client, _downloader = _pixiv_sync_components(request)
@@ -1243,7 +1241,7 @@ class PixivPlugin:
             if thumb_url is None:
                 raise HTTPException(status_code=400, detail="unsupported thumbnail url")
             request = PixivSyncRequest()
-            _apply_pixiv_proxy_config(request, http_request.app.state.nyagallery.config)
+            _apply_pixiv_proxy_config(request, ctx.credentials.core_config)
             options = _pixiv_request_options(request)
             try:
                 content = HTTPPixivDownloader(options=replace(options, max_retries=0, request_delay_seconds=0)).download(thumb_url)
@@ -1264,7 +1262,7 @@ class PixivPlugin:
         ) -> dict[str, object]:
             mode = _normalize_pixiv_auth_mode(request.auth_mode)
             try:
-                _apply_pixiv_proxy_config(request, http_request.app.state.nyagallery.config)
+                _apply_pixiv_proxy_config(request, ctx.credentials.core_config)
                 _resolve_saved_pixiv_token(request, db, principal, http_request)
                 _resolve_saved_pixiv_cookie(request, db, principal, http_request)
                 if request.dry_run:
@@ -1332,7 +1330,7 @@ class PixivPlugin:
         ) -> dict[str, object]:
             mode = _normalize_pixiv_auth_mode(request.auth_mode)
             try:
-                _apply_pixiv_proxy_config(request, http_request.app.state.nyagallery.config)
+                _apply_pixiv_proxy_config(request, ctx.credentials.core_config)
                 _resolve_saved_pixiv_token(request, db, principal, http_request)
                 _resolve_saved_pixiv_cookie(request, db, principal, http_request)
                 if request.dry_run:
@@ -1405,7 +1403,7 @@ class PixivPlugin:
             mode = _normalize_pixiv_auth_mode(request.auth_mode)
             restrict = request.restrict or "public"
             try:
-                _apply_pixiv_proxy_config(request, http_request.app.state.nyagallery.config)
+                _apply_pixiv_proxy_config(request, ctx.credentials.core_config)
                 _resolve_saved_pixiv_token(request, db, principal, http_request)
                 _resolve_saved_pixiv_cookie(request, db, principal, http_request)
                 if request.dry_run:
