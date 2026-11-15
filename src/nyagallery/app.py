@@ -53,11 +53,13 @@ from nyagallery.auth import (
 from nyagallery.config import (
     DEFAULT_CONFIG_FILENAME,
     NyaGalleryConfig,
+    SiteConfig,
     apply_config_environment,
     config_to_dict,
     load_config,
     network_proxy_for,
     read_config_file_data,
+    resolve_gravatar_base_url,
     save_config_file,
 )
 from nyagallery.db import (
@@ -101,6 +103,8 @@ from nyagallery.db import (
     change_user_password,
     claim_registration_invite,
     count_posts,
+    count_sensitive_posts,
+    is_post_sensitive,
     post_asset_visibility_clause,
     asset_visibility_clause,
     AssetTagModel,
@@ -142,6 +146,8 @@ from nyagallery.db import (
     list_posts,
     list_registration_invites,
     list_users,
+    get_user_by_id,
+    update_user_profile,
     list_transcode_jobs,
     list_upload_history,
     list_upload_logs,
@@ -224,6 +230,44 @@ from nyagallery.importer import SUPPORTED_SOURCES as IMPORT_SOURCES
 from nyagallery.importer import ImportConfigError, ImportRunner
 from nyagallery.importer import retry_failed as import_retry_failed
 from nyagallery.importer import validate_job_config as validate_import_config
+from nyagallery.plugin_api import (
+    AdminPrincipal,
+    ApiPrincipal,
+    CSRF_COOKIE,
+    CSRF_HEADER,
+    DbSession,
+    DeleteRequestPrincipal,
+    DeveloperPrincipal,
+    DownloadPrincipal,
+    EditTagsPrincipal,
+    SESSION_COOKIE,
+    SYNC_LOG_ASSET_KEYS_LIMIT,
+    UploadPrincipal,
+    ViewPrincipal,
+    active_plugin_service,
+    asset_original_size as _asset_original_size,
+    bearer,
+    clip_log_text as _clip_log_text,
+    commit_sync_log_update as _commit_pixiv_log_update,
+    emit_plugin_event,
+    generate_cache_and_refresh_asset as _generate_cache_and_refresh_asset,
+    get_db,
+    import_job_to_dict as _import_job_to_dict,
+    is_admin_principal as _is_admin_principal,
+    model_dump as _model_dump,
+    principal_from_state as _principal_from_state,
+    register_active_plugin_host,
+    require_permission,
+    require_self_or_admin as _require_self_or_admin,
+    save_catalog as _save_catalog,
+    schedule_background_task as _schedule_background_task,
+    set_synced_assets_public as _set_synced_assets_public,
+    storage_strategy_items as _storage_strategy_items,
+    storage_strategy_response as _storage_strategy_response,
+    sync_asset_keys as _sync_asset_keys,
+    unregister_active_plugin_host,
+    update_sync_log as _update_pixiv_log,
+)
 from nyagallery.plugin_host import PluginHost
 from nyagallery.sync_targets import resolve_targets as resolve_sync_targets
 from nyagallery.x import (
@@ -287,14 +331,10 @@ from nyagallery.storage import MetadataAlreadyExistsError, sha256_bytes
 from nyagallery.tags import InvalidTagRelationError, TagAlreadyExistsError, TagCatalog, TagNotFoundError, source_tag_details_from_extra
 
 
-bearer = HTTPBearer(auto_error=False)
 SENSITIVE_RATING_TAGS = frozenset({"rating:r18", "rating:r18g"})
 SENSITIVE_RATINGS = frozenset({"r18", "r18g"})
 
 
-SESSION_COOKIE = "nya_session"
-CSRF_COOKIE = "nya_csrf"
-CSRF_HEADER = "x-csrf-token"
 OPERATION_LOG_PATHS_SKIP_MIDDLEWARE = frozenset({"/api/auth/login", "/api/login", "/api/auth/register"})
 # Unauthenticated entry points: they cannot carry a session CSRF token, so they are exempt
 # from the CSRF token and origin checks and rely on their own validation instead.
@@ -346,12 +386,28 @@ class PluginToggle(BaseModel):
     enabled: bool
 
 
+class PluginInstallUrlRequest(BaseModel):
+    url: str
+
+
+class UserProfileUpdate(BaseModel):
+    nickname: str | None = Field(default=None, max_length=80)
+    email: str | None = Field(default=None, max_length=255)
+    avatar_mode: str | None = Field(default=None, pattern="^(none|gravatar|custom)$")
+    gravatar_email: str | None = Field(default=None, max_length=255)
+    avatar_custom_url: str | None = Field(default=None, max_length=1000)
+    clear_uploaded_avatar: bool = False
+
+
 OFFICIAL_PLUGIN_MODULES: list[str] = [
     "nyagallery_plugins.pixiv",
     "nyagallery_plugins.misskey",
     "nyagallery_plugins.x",
     "nyagallery_plugins.fanbox",
     "nyagallery_plugins.shortlinks",
+    "nyagallery_plugins.migration",
+    "nyagallery_plugins.transcode",
+    "nyagallery_plugins.notifications",
 ]
 
 
@@ -659,6 +715,7 @@ def create_app(
         else SecurityLimiter()
     )
     with session_factory() as session:
+        _index_assets_on_startup(session, storage, catalog)
         source_tag_backfill = backfill_source_tag_index(session, catalog)
         encrypted_credentials = encrypt_stored_pixiv_credentials(session)
         _index_posts_on_startup(session, post_store)
@@ -690,32 +747,16 @@ def create_app(
     )
     access_log_thread.start()
 
-    def _schedule_import_transcode(asset_key: str, job_id: str) -> None:
-        threading.Thread(target=_generate_cache_and_refresh_asset, args=(storage, session_factory, catalog, asset_key, job_id), daemon=True).start()
-
-    import_runner = ImportRunner(
-        storage=storage,
-        session_factory=session_factory,
-        catalog=catalog,
-        allowed_roots=lambda: app.state.nyagallery.config.imports.allowed_roots,
-        max_file_bytes=lambda: app.state.nyagallery.config.imports.max_file_bytes,
-        save_catalog=lambda: _save_catalog(storage, catalog),
-        schedule_transcode=_schedule_import_transcode,
-        emit=emit_plugin_event,
-    )
-
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await ping_redis_client(redis_client)
         try:
             yield
         finally:
-            import_runner.stop()
             host = getattr(_app.state.nyagallery, "plugin_host", None)
             if host is not None:
                 host.stop_all()
-                if host in _ACTIVE_PLUGIN_HOSTS:
-                    _ACTIVE_PLUGIN_HOSTS.remove(host)
+                unregister_active_plugin_host(host)
             if state.access_log_stop is not None:
                 state.access_log_stop.set()
             if state.access_log_thread is not None:
@@ -771,15 +812,18 @@ def create_app(
         }
 
     @app.get("/api/site/config")
-    def api_site_config() -> dict[str, object]:
+    def api_site_config(request: Request) -> dict[str, object]:
+        live_site = request.app.state.nyagallery.config.site
         return {
-            "project_homepage": config.site.project_homepage,
-            "repository": config.site.repository,
-            "icp_beian": config.site.icp_beian or None,
-            "app_name": config.site.app_name or None,
-            "logo_url": config.site.logo_url or None,
-            "layout": config.site.layout or None,
-            "private_asset_image": config.site.private_asset_image or "/jelly.jpg",
+            "project_homepage": live_site.project_homepage,
+            "repository": live_site.repository,
+            "icp_beian": live_site.icp_beian or None,
+            "app_name": live_site.app_name or None,
+            "logo_url": live_site.logo_url or None,
+            "layout": live_site.layout or None,
+            "private_asset_image": live_site.private_asset_image or "/jelly.jpg",
+            "gravatar_source": live_site.gravatar_source,
+            "gravatar_base_url": resolve_gravatar_base_url(live_site),
         }
 
     @app.get("/api/storage/strategies")
@@ -962,33 +1006,23 @@ def create_app(
         db.execute(delete(EntityAssetLinkModel).where(EntityAssetLinkModel.entity_id == row.id, EntityAssetLinkModel.asset_key == asset_key)); db.commit()
         return {"entity_id": entity_id, "asset_key": asset_key, "deleted": True}
 
-    @app.get("/api/notifications")
-    def api_notifications(db: DbSession, principal: ViewPrincipal, limit: Annotated[int, Query(ge=1, le=100)] = 50, offset: Annotated[int, Query(ge=0)] = 0, unread_only: bool = False) -> dict[str, object]:
-        if principal.user_id is None:
-            raise HTTPException(status_code=401, detail="login required")
-        query = select(NotificationModel).where(NotificationModel.recipient_user_id == principal.user_id)
-        if unread_only:
-            query = query.where(NotificationModel.read_at.is_(None))
-        rows = db.scalars(query.order_by(NotificationModel.created_at.desc(), NotificationModel.id.desc()).offset(offset).limit(limit)).all()
-        unread = db.scalar(select(func.count(NotificationModel.id)).where(NotificationModel.recipient_user_id == principal.user_id, NotificationModel.read_at.is_(None))) or 0
-        return {"items": [{"id": row.id, "kind": row.kind, "asset_key": row.asset_key, "comment_id": row.comment_id, "message": row.message, "read_at": row.read_at, "created_at": row.created_at, "actor_user_id": row.actor_user_id} for row in rows], "unread_count": unread, "limit": limit, "offset": offset}
-
-    @app.post("/api/notifications/read")
-    def api_mark_notifications_read(payload: NotificationReadRequest, db: DbSession, principal: ViewPrincipal) -> dict[str, object]:
-        if principal.user_id is None:
-            raise HTTPException(status_code=401, detail="login required")
-        query = select(NotificationModel).where(NotificationModel.recipient_user_id == principal.user_id, NotificationModel.read_at.is_(None))
-        if payload.notification_ids:
-            query = query.where(NotificationModel.id.in_(payload.notification_ids))
-        rows = db.scalars(query).all()
-        now = datetime.now(timezone.utc)
-        for row in rows:
-            row.read_at = now
-        db.commit()
-        return {"marked": len(rows)}
-
     @app.get("/api/me")
-    def api_me(request: Request, principal: ViewPrincipal) -> dict[str, object]:
+    def api_me(request: Request, db: DbSession, principal: ViewPrincipal) -> dict[str, object]:
+        live_site = request.app.state.nyagallery.config.site
+        user = get_user_by_id(db, principal.user_id) if principal.user_id is not None else None
+        profile = (
+            _user_profile_fields(user, live_site, include_private=True)
+            if user is not None
+            else {
+                "nickname": principal.username,
+                "email": "",
+                "avatar_mode": "none",
+                "avatar_url": None,
+                "gravatar_email": "",
+                "avatar_custom_url": "",
+                "has_uploaded_avatar": False,
+            }
+        )
         return {
             "username": principal.username,
             "role": principal.role,
@@ -996,7 +1030,146 @@ def create_app(
             "permissions": sorted(principal.effective_permissions()),
             "auth_method": getattr(request.state, "nyagallery_auth_method", "guest"),
             "csrf_token": getattr(request.state, "nyagallery_csrf_token", None),
+            **profile,
         }
+
+    @app.patch("/api/me/profile")
+    @app.put("/api/me/profile")
+    def api_update_my_profile(
+        payload: UserProfileUpdate,
+        request: Request,
+        db: DbSession,
+        principal: ApiPrincipal,
+    ) -> dict[str, object]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=401, detail="login required")
+        live_site = request.app.state.nyagallery.config.site
+        existing = get_user_by_id(db, principal.user_id)
+        if existing is None or not existing.is_active:
+            raise HTTPException(status_code=404, detail="user not found")
+        fields_set = payload.model_fields_set
+        old_file = existing.avatar_file
+        clear_file = bool(payload.clear_uploaded_avatar) or (
+            "avatar_custom_url" in fields_set and bool((payload.avatar_custom_url or "").strip())
+        )
+        try:
+            updated = update_user_profile(
+                db,
+                principal.user_id,
+                nickname=payload.nickname,
+                set_nickname="nickname" in fields_set,
+                email=payload.email,
+                set_email="email" in fields_set,
+                avatar_mode=payload.avatar_mode if "avatar_mode" in fields_set else None,
+                gravatar_email=payload.gravatar_email,
+                set_gravatar_email="gravatar_email" in fields_set,
+                avatar_custom_url=payload.avatar_custom_url,
+                set_avatar_custom_url="avatar_custom_url" in fields_set,
+                avatar_file=None if clear_file else existing.avatar_file,
+                set_avatar_file=clear_file,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if clear_file and old_file:
+            _delete_avatar_file(storage, old_file)
+        return {
+            "username": updated.username,
+            "user_id": updated.id,
+            **_user_profile_fields(updated, live_site, include_private=True),
+        }
+
+    @app.post("/api/me/avatar")
+    async def api_upload_my_avatar(
+        request: Request,
+        db: DbSession,
+        principal: ApiPrincipal,
+        file: UploadFile = File(...),
+    ) -> dict[str, object]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=401, detail="login required")
+        existing = get_user_by_id(db, principal.user_id)
+        if existing is None or not existing.is_active:
+            raise HTTPException(status_code=404, detail="user not found")
+        raw = await file.read(4 * 1024 * 1024 + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail="empty avatar file")
+        if len(raw) > 4 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="avatar image must be at most 4 MiB")
+        try:
+            filename = _save_uploaded_avatar_bytes(storage, principal.user_id, raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        old_file = existing.avatar_file
+        updated = update_user_profile(
+            db,
+            principal.user_id,
+            avatar_mode="custom",
+            avatar_custom_url=None,
+            set_avatar_custom_url=True,
+            avatar_file=filename,
+            set_avatar_file=True,
+        )
+        if old_file and old_file != filename:
+            _delete_avatar_file(storage, old_file)
+        live_site = request.app.state.nyagallery.config.site
+        return {
+            "username": updated.username,
+            "user_id": updated.id,
+            **_user_profile_fields(updated, live_site, include_private=True),
+        }
+
+    @app.delete("/api/me/avatar")
+    def api_delete_my_avatar(
+        request: Request,
+        db: DbSession,
+        principal: ApiPrincipal,
+    ) -> dict[str, object]:
+        if principal.user_id is None:
+            raise HTTPException(status_code=401, detail="login required")
+        existing = get_user_by_id(db, principal.user_id)
+        if existing is None or not existing.is_active:
+            raise HTTPException(status_code=404, detail="user not found")
+        old_file = existing.avatar_file
+        next_mode = "none" if existing.avatar_mode == "custom" else existing.avatar_mode
+        updated = update_user_profile(
+            db,
+            principal.user_id,
+            avatar_mode=next_mode,
+            avatar_custom_url=None,
+            set_avatar_custom_url=True,
+            avatar_file=None,
+            set_avatar_file=True,
+        )
+        if old_file:
+            _delete_avatar_file(storage, old_file)
+        live_site = request.app.state.nyagallery.config.site
+        return {
+            "username": updated.username,
+            "user_id": updated.id,
+            **_user_profile_fields(updated, live_site, include_private=True),
+        }
+
+    @app.get("/api/users/{user_id}/avatar")
+    def api_user_avatar(user_id: int, db: DbSession) -> FileResponse:
+        user = get_user_by_id(db, user_id)
+        if user is None or not user.is_active or not user.avatar_file:
+            raise HTTPException(status_code=404, detail="avatar not found")
+        avatars_root = _avatars_dir(storage).resolve()
+        candidate = (avatars_root / user.avatar_file).resolve()
+        if candidate.parent != avatars_root or not candidate.is_file():
+            raise HTTPException(status_code=404, detail="avatar not found")
+        media_type = {
+            ".webp": "image/webp",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".gif": "image/gif",
+        }.get(candidate.suffix.lower(), "application/octet-stream")
+        return FileResponse(
+            candidate,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=86400, immutable"},
+        )
 
     @app.post("/api/login")
     @app.post("/api/auth/login")
@@ -1040,6 +1213,7 @@ def create_app(
             action="login",
             detail="login success",
         )
+        live_site = request.app.state.nyagallery.config.site
         return {
             "username": user.username,
             "role": user.role,
@@ -1047,6 +1221,7 @@ def create_app(
             "permissions": sorted(permissions_for_role(user.role)),
             "auth_method": "session",
             "csrf_token": login_session.csrf_token,
+            **_user_profile_fields(user, live_site, include_private=True),
         }
 
     @app.post("/api/logout")
@@ -1140,6 +1315,7 @@ def create_app(
             action="register",
             detail=f"registration mode: {mode}",
         )
+        live_site = request.app.state.nyagallery.config.site
         return {
             "username": user.username,
             "role": user.role,
@@ -1147,6 +1323,7 @@ def create_app(
             "permissions": sorted(permissions_for_role(user.role)),
             "auth_method": "session",
             "csrf_token": login_session.csrf_token,
+            **_user_profile_fields(user, live_site, include_private=True),
         }
 
     @app.post("/api/password")
@@ -1250,10 +1427,13 @@ def create_app(
         q: str = "",
         sort: str = "posted_at",
         order: str = "desc",
+        include_sensitive: bool = False,
     ) -> dict[str, object]:
         sort_key = normalize_post_sort(sort)
         sort_order = normalize_sort_order(order)
-        excluded = _hidden_post_ratings(principal)
+        allow_sensitive = bool(include_sensitive) and principal.role != "guest"
+        excluded = () if allow_sensitive else tuple(sorted(SENSITIVE_RATINGS))
+        is_admin = _is_admin_principal(principal)
         posts = list_posts(
             db,
             limit=limit,
@@ -1264,10 +1444,22 @@ def create_app(
             order=sort_order,
             exclude_ratings=excluded,
             user_id=principal.user_id,
-            is_admin=_is_admin_principal(principal),
+            is_admin=is_admin,
         )
         assets = posts_attachment_asset_map(db, posts)
-        total = count_posts(db, source=source, q=q, exclude_ratings=excluded, user_id=principal.user_id, is_admin=_is_admin_principal(principal))
+        total = count_posts(db, source=source, q=q, exclude_ratings=excluded, user_id=principal.user_id, is_admin=is_admin)
+        hidden_sensitive_count = (
+            0
+            if allow_sensitive or principal.role == "guest"
+            else count_sensitive_posts(
+                db,
+                source=source,
+                q=q,
+                ratings=SENSITIVE_RATINGS,
+                user_id=principal.user_id,
+                is_admin=is_admin,
+            )
+        )
         return {
             "items": [post_to_dict(post, assets=assets) for post in posts],
             "limit": limit,
@@ -1277,8 +1469,15 @@ def create_app(
             "source": source,
             "q": q,
             "total": total,
+            "hidden_sensitive_count": hidden_sensitive_count,
             "has_more": offset + len(posts) < total,
-            "sources": post_source_counts(db, exclude_ratings=excluded),
+            "sources": post_source_counts(
+                db,
+                q=q,
+                exclude_ratings=excluded,
+                user_id=principal.user_id,
+                is_admin=is_admin,
+            ),
         }
 
     @app.get("/api/posts/{post_key}")
@@ -1286,10 +1485,11 @@ def create_app(
         post = get_post(db, post_key)
         if post is None:
             raise HTTPException(status_code=404, detail="post not found")
-        _require_sensitive_post_view(post, principal)
+        assets = posts_attachment_asset_map(db, [post])
+        _require_sensitive_post_view(post, principal, assets=assets)
         if not db.scalar(select(1).where(post_asset_visibility_clause(user_id=principal.user_id, is_admin=_is_admin_principal(principal))).where(PostModel.post_key == post.post_key)):
             raise HTTPException(status_code=404, detail="post not found")
-        return post_to_dict(post, assets=posts_attachment_asset_map(db, [post]))
+        return post_to_dict(post, assets=assets)
 
     @app.get("/api/img/random")
     def api_random_image(
@@ -2065,39 +2265,6 @@ def create_app(
         db.commit()
         return {"id": group_id, "deleted": True}
 
-    @app.get("/api/migration/config")
-    def api_migration_config(request: Request, _principal: AdminPrincipal) -> dict[str, object]:
-        state: AppState = request.app.state.nyagallery
-        return {
-            "metadata_mode": state.config.core.metadata_mode,
-            "config_path": str(state.config.path or Path(DEFAULT_CONFIG_FILENAME)),
-            "sources": ["Lsky Pro", "Chevereto", "Lychee", "EasyImg / EasyImage", "ImgURL", "NyaGallery v1"],
-            "commands": {
-                "to_file": "nyagallery convert --from database --to file --output <sidecar> --confirm",
-                "to_database": "nyagallery convert --from file --to database --confirm",
-                "lsky": "nyagallery import <lsky.sqlite> --source-type lsky_pro --source-root <uploads> --output <staging> --confirm",
-            },
-        }
-
-    @app.put("/api/migration/config")
-    def api_update_migration_config(update: MigrationModeUpdate, request: Request, _principal: AdminPrincipal) -> dict[str, object]:
-        state: AppState = request.app.state.nyagallery
-        config_path = state.config.path or Path(DEFAULT_CONFIG_FILENAME)
-        backup_path = config_path.with_name(config_path.name + ".bak")
-        try:
-            if config_path.exists():
-                backup_path.write_bytes(config_path.read_bytes())
-            data = read_config_file_data(config_path)
-            core = dict(data.get("core") or {})
-            core["metadata_mode"] = update.metadata_mode
-            data["core"] = core
-            saved = save_config_file(data, config_path)
-            reloaded = load_config(config_path)
-        except (OSError, ValueError, TypeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        request.app.state.nyagallery = replace(state, config=reloaded)
-        return {"metadata_mode": reloaded.core.metadata_mode, "config_path": str(saved.path or config_path), "backup_path": str(backup_path) if backup_path.exists() else None, "restart_required": True}
-
     @app.get("/api/analytics/tags")
     def api_tag_analytics(
         db: DbSession,
@@ -2484,54 +2651,6 @@ def create_app(
         db.commit()
         background_tasks.add_task(_generate_cache_and_refresh_asset, storage, session_factory, catalog, asset.asset_key, job.job_id)
         return {"job": transcode_job_to_dict(job), "status": "queued"}
-
-    @app.get("/api/import/jobs")
-    def api_import_jobs(db: DbSession, _principal: AdminPrincipal) -> dict[str, object]:
-        rows = db.scalars(select(ImportJobModel).order_by(ImportJobModel.id.desc()).limit(100)).all()
-        return {"items": [_import_job_to_dict(row) for row in rows]}
-
-    @app.get("/api/import/config")
-    def api_import_config(_principal: AdminPrincipal) -> dict[str, object]:
-        cfg = app.state.nyagallery.config.imports
-        return {"sources": sorted(IMPORT_SOURCES), "allowed_roots": list(cfg.allowed_roots), "max_file_bytes": cfg.max_file_bytes}
-
-    @app.post("/api/import/jobs")
-    def api_create_import_job(payload: ImportJobCreate, db: DbSession, principal: AdminPrincipal) -> dict[str, object]:
-        try:
-            config = validate_import_config(payload.source_type, payload.source_config, app.state.nyagallery.config.imports.allowed_roots)
-        except ImportConfigError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        row = ImportJobModel(job_id=f"import-{secrets.token_urlsafe(10)}", source_type=payload.source_type, source_config=config, owner_user_id=principal.user_id)
-        db.add(row); db.commit(); db.refresh(row)
-        import_runner.notify()
-        return _import_job_to_dict(row)
-
-    @app.post("/api/import/jobs/{job_id}/actions")
-    def api_import_job_action(job_id: str, payload: ImportJobAction, db: DbSession, _principal: AdminPrincipal) -> dict[str, object]:
-        row = db.scalar(select(ImportJobModel).where(ImportJobModel.job_id == job_id))
-        if row is None:
-            raise HTTPException(status_code=404, detail="import job not found")
-        if payload.action == "pause" and row.status in {"running", "queued"}:
-            row.status = "paused"
-        elif payload.action == "resume" and row.status == "paused":
-            row.status = "queued"
-        elif payload.action == "retry_failed" and row.status in {"failed", "succeeded"} and row.failed_indices:
-            import_retry_failed(db, row)
-        else:
-            raise HTTPException(status_code=409, detail=f"cannot {payload.action} import job in {row.status} state")
-        row.updated_at = now_utc(); db.commit()
-        import_runner.notify()
-        return _import_job_to_dict(row)
-
-    @app.delete("/api/import/jobs/{job_id}")
-    def api_delete_import_job(job_id: str, db: DbSession, _principal: AdminPrincipal) -> dict[str, object]:
-        row = db.scalar(select(ImportJobModel).where(ImportJobModel.job_id == job_id))
-        if row is None:
-            raise HTTPException(status_code=404, detail="import job not found")
-        if row.status == "running":
-            raise HTTPException(status_code=409, detail="pause the job before deleting it")
-        db.delete(row); db.commit()
-        return {"job_id": job_id, "deleted": True}
 
     @app.get("/api/security/settings")
     def api_security_settings(db: DbSession, _principal: AdminPrincipal) -> dict[str, object]:
@@ -3138,8 +3257,9 @@ def create_app(
         return {"id": created.id, "username": created.username, "role": created.role}
 
     @app.get("/api/users")
-    def api_users(db: DbSession, _principal: AdminPrincipal) -> dict[str, object]:
-        return {"items": [user_to_dict(user) for user in list_users(db)]}
+    def api_users(request: Request, db: DbSession, _principal: AdminPrincipal) -> dict[str, object]:
+        live_site = request.app.state.nyagallery.config.site
+        return {"items": [user_to_dict(user, site=live_site) for user in list_users(db)]}
 
     @app.post("/api/users/{username}/password")
     def api_admin_reset_user_password(
@@ -3282,7 +3402,123 @@ def create_app(
         item = next((entry for entry in host.snapshot() if entry["name"] == plugin_name), None)
         return {"item": item, "disabled_sections": host.disabled_sections()}
 
-    import_runner.start()
+    @app.post("/api/plugins/scan")
+    def api_scan_plugins(request: Request, principal: AdminPrincipal) -> dict[str, object]:
+        host = app.state.nyagallery.plugin_host
+        if host is None:
+            raise HTTPException(status_code=503, detail="plugin system unavailable")
+        result = host.scan_third_party()
+        _write_operation_log(
+            storage,
+            request=request,
+            identity={"user_id": principal.user_id, "username": principal.username, "role": principal.role, "auth_method": None},
+            client_ip_value=client_ip(request, trust_proxy_headers=False),
+            status_code=200,
+            action="plugin.scan",
+            detail=",".join(result["discovered"]) if result["discovered"] else "none",
+        )
+        return {
+            **result,
+            "items": host.snapshot(),
+            "disabled_sections": host.disabled_sections(),
+        }
+
+    @app.post("/api/plugins/install/file")
+    async def api_install_plugin_file(
+        _principal: AdminPrincipal,
+        file: UploadFile = File(...),
+    ) -> JSONResponse:
+        filename = (file.filename or "").strip()
+        await file.close()
+        if not filename.lower().endswith(".nyaplugin"):
+            raise HTTPException(status_code=400, detail="only .nyaplugin package files are supported")
+        return JSONResponse(
+            status_code=501,
+            content={
+                "code": "nyaplugin_install_reserved",
+                "detail": ".nyaplugin package verification and installation is reserved for M4",
+                "filename": filename,
+            },
+        )
+
+    @app.post("/api/plugins/install/url")
+    def api_install_plugin_url(
+        payload: PluginInstallUrlRequest,
+        _principal: AdminPrincipal,
+    ) -> JSONResponse:
+        raw_url = payload.url.strip()
+        parsed = urlparse(raw_url)
+        decoded_path = unquote(parsed.path or "").lower()
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or not decoded_path.endswith(".nyaplugin"):
+            raise HTTPException(status_code=400, detail="URL must be an http(s) direct link ending with .nyaplugin")
+        return JSONResponse(
+            status_code=501,
+            content={
+                "code": "nyaplugin_install_reserved",
+                "detail": ".nyaplugin remote installation is reserved for M4",
+                "url": raw_url,
+            },
+        )
+
+    @app.post("/api/plugins/{plugin_name}/reload")
+    def api_reload_plugin(plugin_name: str, request: Request, principal: AdminPrincipal) -> dict[str, object]:
+        host = app.state.nyagallery.plugin_host
+        if host is None:
+            raise HTTPException(status_code=503, detail="plugin system unavailable")
+        try:
+            host.reload(plugin_name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="plugin not found") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (RuntimeError, PermissionError, ValueError, ImportError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"{type(exc).__name__}: {exc}") from exc
+        _write_operation_log(
+            storage,
+            request=request,
+            identity={"user_id": principal.user_id, "username": principal.username, "role": principal.role, "auth_method": None},
+            client_ip_value=client_ip(request, trust_proxy_headers=False),
+            status_code=200,
+            action="plugin.reload",
+            detail=plugin_name,
+        )
+        items = host.snapshot()
+        item = next((entry for entry in items if entry["name"] == plugin_name), None)
+        return {"item": item, "items": items, "disabled_sections": host.disabled_sections()}
+
+    @app.delete("/api/plugins/{plugin_name}")
+    def api_unload_plugin(
+        plugin_name: str,
+        request: Request,
+        principal: AdminPrincipal,
+        delete_files: bool = False,
+    ) -> dict[str, object]:
+        host = app.state.nyagallery.plugin_host
+        if host is None:
+            raise HTTPException(status_code=503, detail="plugin system unavailable")
+        try:
+            host.unload(plugin_name, delete_files=delete_files)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="plugin not found") from exc
+        except (RuntimeError, PermissionError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        _write_operation_log(
+            storage,
+            request=request,
+            identity={"user_id": principal.user_id, "username": principal.username, "role": principal.role, "auth_method": None},
+            client_ip_value=client_ip(request, trust_proxy_headers=False),
+            status_code=200,
+            action="plugin.unload",
+            detail=f"{plugin_name} (delete_files={delete_files})",
+        )
+        return {
+            "name": plugin_name,
+            "deleted_files": delete_files,
+            "items": host.snapshot(),
+            "disabled_sections": host.disabled_sections(),
+        }
 
     plugin_host = PluginHost(
         app,
@@ -3296,26 +3532,9 @@ def create_app(
     state = replace(state, plugin_host=plugin_host)
     app.state.nyagallery = state
     plugin_host.restore()
-    _ACTIVE_PLUGIN_HOSTS.append(plugin_host)
+    register_active_plugin_host(plugin_host)
 
     return app
-
-
-def _model_dump(model: BaseModel) -> dict[str, object]:
-    if hasattr(model, "model_dump"):
-        return model.model_dump()  # type: ignore[no-any-return, union-attr]
-    return model.dict()  # type: ignore[no-any-return]
-
-
-def _storage_strategy_response(storage: GalleryStorage) -> dict[str, object]:
-    return {
-        "default_strategy": storage.default_storage_strategy(),
-        "items": _storage_strategy_items(storage),
-    }
-
-
-def _storage_strategy_items(storage: GalleryStorage) -> list[dict[str, object]]:
-    return [item.__dict__ for item in storage.storage_strategies()]
 
 
 def _developer_config_payload_with_preserved_secrets(
@@ -3405,10 +3624,6 @@ def _role_has_admin_permission(role: str) -> bool:
     return "admin" in permissions_for_role(role)
 
 
-def _is_admin_principal(principal: Principal) -> bool:
-    return principal.has_permission("admin")
-
-
 def _is_developer_principal(principal: Principal) -> bool:
     return "developer" in permissions_for_role(principal.role)
 
@@ -3449,10 +3664,6 @@ def _load_catalog(storage: GalleryStorage, tag_catalog_path: str | Path | None) 
     return TagCatalog.load(path) if path.exists() else TagCatalog.default()
 
 
-def _save_catalog(storage: GalleryStorage, catalog: TagCatalog) -> None:
-    catalog.save(storage.tags_dir / "catalog.json")
-
-
 def _apply_tag_aliases(storage: GalleryStorage, catalog: TagCatalog, raw: str) -> dict[str, list[str]]:
     if not raw.strip():
         return {}
@@ -3472,204 +3683,6 @@ def _apply_tag_aliases(storage: GalleryStorage, catalog: TagCatalog, raw: str) -
     if applied:
         _save_catalog(storage, catalog)
     return applied
-
-
-_ACTIVE_PLUGIN_HOSTS: list[PluginHost] = []
-
-
-def emit_plugin_event(event: str, payload: dict[str, object]) -> None:
-    """Fire a core event to every live plugin host. Safe from background threads; never raises."""
-    for host in list(_ACTIVE_PLUGIN_HOSTS):
-        host.emit(event, payload)
-
-
-def _commit_pixiv_log_update(
-    session_factory: sessionmaker[Session],
-    log_id: int,
-    *,
-    status: str,
-    message: str,
-    extra: dict[str, object],
-) -> None:
-    with session_factory() as session:
-        _update_pixiv_log(session, log_id, status=status, message=message, extra=extra)
-        session.commit()
-
-
-def _update_pixiv_log(
-    db: Session,
-    log_id: int,
-    *,
-    status: str | None = None,
-    message: str | None = None,
-    extra: dict[str, object] | None = None,
-) -> None:
-    log = db.get(UploadLogModel, log_id)
-    if log is None:
-        return
-    finished = status in {"success", "error"} and log.status not in {"success", "error"}
-    if status is not None:
-        log.status = status
-    if message is not None:
-        log.message = _clip_log_text(message)
-    if extra:
-        current = dict(log.extra or {})
-        current.update(extra)
-        log.extra = current
-    db.flush()
-    if finished:
-        emit_plugin_event(
-            "sync.finished",
-            {
-                "log_id": log.id,
-                "event": log.event,
-                "status": log.status,
-                "uploader_user_id": log.uploader_user_id,
-                "asset_keys": list((log.extra or {}).get("asset_keys") or []),
-            },
-        )
-
-
-def _schedule_background_task(background_tasks: BackgroundTasks | None, func, *args) -> None:
-    if background_tasks is not None:
-        background_tasks.add_task(func, *args)
-        return
-    thread = threading.Thread(target=func, args=args, daemon=True)
-    thread.start()
-
-
-def _clip_log_text(value: str, limit: int = 500) -> str:
-    text = str(value or "")
-    return text if len(text) <= limit else f"{text[: max(0, limit - 3)]}..."
-
-
-SYNC_LOG_ASSET_KEYS_LIMIT = 500
-
-
-def _sync_asset_keys(asset_keys: Iterable[str]) -> list[str]:
-    """De-duplicated, bounded list of asset keys produced by one sync run, stored in the log extra."""
-    return list(dict.fromkeys(key for key in asset_keys if key))[:SYNC_LOG_ASSET_KEYS_LIMIT]
-
-
-def _set_synced_assets_public(db: Session, asset_keys: Iterable[str], principal: Principal, enabled: bool) -> None:
-    if not enabled or principal.user_id is None:
-        return
-    for asset_key in dict.fromkeys(key for key in asset_keys if key):
-        asset = db.get(AssetModel, asset_key)
-        if asset is not None and asset.uploader_user_id == principal.user_id:
-            upsert_user_asset(db, user_id=principal.user_id, asset_key=asset_key, visibility="public")
-
-
-def _generate_cache_and_refresh_asset(
-    storage: GalleryStorage,
-    session_factory: sessionmaker[Session],
-    catalog: TagCatalog,
-    asset_key: str,
-    job_id: str,
-) -> None:
-    def report(payload: dict[str, object]) -> None:
-        with session_factory() as session:
-            update_transcode_job(session, job_id, status="running", **payload)
-            session.commit()
-
-    try:
-        metadata = storage.read_metadata(asset_key)
-        with session_factory() as session:
-            job = session.scalar(select(TranscodeJobModel).where(TranscodeJobModel.job_id == job_id))
-            target_format = job.target_format if job else None
-            update_transcode_job(
-                session,
-                job_id,
-                status="running",
-                stage="starting",
-                progress=0.0,
-                message="starting media cache generation",
-            )
-            session.commit()
-        generated = MediaGenerator(
-            storage,
-            limits=media_limits_from_config(load_config().media),
-        ).generate_for_metadata(metadata, target_format=target_format, progress=report)
-        metadata = storage.read_metadata(asset_key)
-        tags = catalog.canonicalize_tags(
-            pixiv_tags=metadata.pixiv_tags,
-            source_tag_details=source_tag_details_from_extra(metadata.extra),
-            canonical_tags=metadata.canonical_tags,
-            source=metadata.source,
-            artist_name=metadata.artist_name,
-            uploader_username=metadata.uploader_username,
-            width=metadata.width,
-            height=metadata.height,
-            artwork_date=metadata.artwork_date,
-            source_type=metadata.source_type,
-            age_rating=metadata.age_rating,
-            is_ai_generated=metadata.is_ai_generated,
-            is_animated=metadata.is_animated,
-            mime_type=metadata.mime_type,
-        )
-        with session_factory() as session:
-            existing = session.get(AssetModel, metadata.asset_key)
-            duplicate_of = existing.duplicate_of if existing else None
-            if duplicate_of is None:
-                duplicate_of = session.scalar(
-                    select(AssetModel.asset_key).where(
-                        AssetModel.file_sha256 == metadata.file_sha256,
-                        AssetModel.asset_key != metadata.asset_key,
-                    )
-            )
-            upsert_asset(session, storage, metadata, tags, duplicate_of=duplicate_of)
-            update_transcode_job(
-                session,
-                job_id,
-                status="success",
-                stage="done",
-                progress=100.0,
-                kind=generated.kind,
-                message="media cache generated",
-            )
-            create_upload_log(
-                session,
-                asset_key=metadata.asset_key,
-                uploader_user_id=metadata.uploader_user_id,
-                uploader_username=metadata.uploader_username,
-                original_filename=metadata.original_filename,
-                file_size=None,
-                mime_type=metadata.mime_type,
-                event="transcode",
-                status="success",
-                message=f"generated {generated.kind} preview",
-                extra={"job_id": job_id},
-            )
-            session.commit()
-        _save_catalog(storage, catalog)
-        emit_plugin_event("transcode.finished", {"asset_key": asset_key, "job_id": job_id, "status": "success", "kind": generated.kind})
-    except Exception as exc:
-        emit_plugin_event("transcode.finished", {"asset_key": asset_key, "job_id": job_id, "status": "error", "error": str(exc)[:300]})
-        with session_factory() as session:
-            failed_job = update_transcode_job(
-                session,
-                job_id,
-                status="error",
-                stage="error",
-                progress=0.0,
-                message="media cache generation failed",
-                error=str(exc),
-            )
-            create_upload_log(
-                session,
-                asset_key=asset_key,
-                uploader_user_id=failed_job.uploader_user_id if failed_job else None,
-                uploader_username=failed_job.uploader_username if failed_job else None,
-                original_filename="",
-                file_size=None,
-                mime_type=None,
-                event="transcode",
-                status="error",
-                message=str(exc),
-                extra={"job_id": job_id},
-            )
-            session.commit()
-        print(f"failed to generate cache for {asset_key}: {exc}")
 
 
 async def _security_middleware(request: Request, call_next):
@@ -3845,11 +3858,117 @@ def _identity_rate_key(identity: dict[str, object]) -> str | None:
     return None
 
 
-def user_to_dict(user) -> dict[str, object]:
+def _avatars_dir(storage: GalleryStorage) -> Path:
+    path = storage.root / "avatars"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _delete_avatar_file(storage: GalleryStorage, filename: str | None) -> None:
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        return
+    avatars_root = _avatars_dir(storage).resolve()
+    candidate = (avatars_root / filename).resolve()
+    if candidate.parent == avatars_root and candidate.is_file():
+        try:
+            candidate.unlink()
+        except OSError:
+            pass
+
+
+def _detect_avatar_extension(raw: bytes) -> str | None:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return ".webp"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    return None
+
+
+def _save_uploaded_avatar_bytes(storage: GalleryStorage, user_id: int, raw: bytes) -> str:
+    ext = _detect_avatar_extension(raw)
+    if ext is None:
+        raise ValueError("unsupported avatar image format (use PNG, JPEG, WebP, or GIF)")
+    try:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+    except ImportError:
+        filename = f"user-{user_id}-{secrets.token_hex(6)}{ext}"
+        (_avatars_dir(storage) / filename).write_bytes(raw)
+        return filename
+
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            fmt = (img.format or "").upper()
+            if fmt not in {"PNG", "JPEG", "WEBP", "GIF"}:
+                raise ValueError("unsupported avatar image format (use PNG, JPEG, WebP, or GIF)")
+            is_animated_gif = fmt == "GIF" and getattr(img, "is_animated", False)
+            if is_animated_gif:
+                filename = f"user-{user_id}-{secrets.token_hex(6)}.gif"
+                (_avatars_dir(storage) / filename).write_bytes(raw)
+                return filename
+            transposed = ImageOps.exif_transpose(img)
+            if transposed.mode not in {"RGB", "RGBA"}:
+                transposed = transposed.convert("RGBA")
+            transposed.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            filename = f"user-{user_id}-{secrets.token_hex(6)}.webp"
+            target = _avatars_dir(storage) / filename
+            transposed.save(target, format="WEBP", quality=88, method=4)
+            return filename
+    except UnidentifiedImageError as exc:
+        raise ValueError("file is not a valid image") from exc
+
+
+def _resolve_user_avatar_url(user: UserModel, site: SiteConfig | None) -> str | None:
+    mode = (getattr(user, "avatar_mode", None) or "none").strip().casefold()
+    if mode == "custom":
+        avatar_file = getattr(user, "avatar_file", None)
+        if avatar_file:
+            return f"/api/users/{user.id}/avatar?v={quote(avatar_file)}"
+        custom_url = (getattr(user, "avatar_custom_url", None) or "").strip()
+        return custom_url or None
+    if mode == "gravatar":
+        email = (getattr(user, "email", None) or getattr(user, "gravatar_email", None) or "").strip().lower()
+        if not email:
+            return None
+        digest = hashlib.md5(email.encode("utf-8")).hexdigest()
+        base = resolve_gravatar_base_url(site or SiteConfig())
+        return f"{base}/{digest}?d=identicon&s=160"
+    return None
+
+
+def _user_profile_fields(
+    user: UserModel,
+    site: SiteConfig | None,
+    *,
+    include_private: bool = False,
+) -> dict[str, object]:
+    nickname = (getattr(user, "nickname", None) or "").strip() or user.username
+    avatar_mode = (getattr(user, "avatar_mode", None) or "none").strip().casefold()
+    bound_email = (getattr(user, "email", None) or getattr(user, "gravatar_email", None) or "").strip()
+    payload: dict[str, object] = {
+        "nickname": nickname,
+        "avatar_mode": avatar_mode,
+        "avatar_url": _resolve_user_avatar_url(user, site),
+    }
+    if include_private:
+        payload["email"] = bound_email
+        payload["gravatar_email"] = bound_email
+        payload["avatar_custom_url"] = (getattr(user, "avatar_custom_url", None) or "").strip()
+        payload["has_uploaded_avatar"] = bool(getattr(user, "avatar_file", None))
+    return payload
+
+
+def user_to_dict(user, *, site: SiteConfig | None = None) -> dict[str, object]:
+    bound_email = (getattr(user, "email", None) or getattr(user, "gravatar_email", None) or "").strip()
     return {
         "id": user.id,
         "username": user.username,
         "role": user.role,
+        "email": bound_email or None,
+        **_user_profile_fields(user, site, include_private=False),
     }
 
 
@@ -4102,90 +4221,6 @@ def _write_operation_log(
         print(f"failed to write operation log: {exc}")
 
 
-def get_db(request: Request) -> Iterator[Session]:
-    state: AppState = request.app.state.nyagallery
-    with state.session_factory() as session:
-        yield session
-
-
-def _principal_from_state(request: Request) -> Principal | None:
-    username = getattr(request.state, "nyagallery_username", None)
-    role = getattr(request.state, "nyagallery_role", None)
-    if not username or not role or role == "guest":
-        return None
-    user_id = getattr(request.state, "nyagallery_user_id", None)
-    raw_permissions = getattr(request.state, "nyagallery_permissions", None)
-    permissions = frozenset(raw_permissions) if isinstance(raw_permissions, (list, tuple, set, frozenset)) else None
-    return Principal(str(username), str(role), user_id if isinstance(user_id, int) else None, permissions)
-
-
-def _require_self_or_admin(username: str, principal: Principal) -> None:
-    if _is_admin_principal(principal):
-        return
-    if username.strip().casefold() == principal.username.strip().casefold():
-        return
-    raise HTTPException(status_code=403, detail="permission denied")
-
-
-def require_permission(permission: str):
-    def dependency(
-        request: Request,
-        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-        db: Session = Depends(get_db),
-    ) -> Principal:
-        state_principal = _principal_from_state(request)
-        state_auth_method = getattr(request.state, "nyagallery_auth_method", None)
-        if credentials:
-            if state_auth_method == "bearer" and state_principal:
-                if state_principal.has_permission(permission):
-                    return state_principal
-                raise HTTPException(status_code=403, detail="permission denied")
-            authenticated = authenticate_api_token_with_scopes(db, credentials.credentials)
-            if authenticated:
-                user, scopes = authenticated
-                principal = Principal(user.username, user.role, user.id, scopes)
-                if principal.has_permission(permission):
-                    return principal
-            raise HTTPException(status_code=403, detail="permission denied")
-
-        session_token = request.cookies.get(SESSION_COOKIE, "")
-        if session_token:
-            if state_auth_method == "session" and state_principal:
-                if permission in permissions_for_role(state_principal.role):
-                    return state_principal
-                raise HTTPException(status_code=403, detail="permission denied")
-            authenticated = authenticate_login_session(db, session_token)
-            if authenticated:
-                user, login_session = authenticated
-                request.state.nyagallery_auth_method = "session"
-                request.state.nyagallery_csrf_token = login_session.csrf_token
-                if permission in permissions_for_role(user.role):
-                    return Principal(user.username, user.role, user.id)
-                raise HTTPException(status_code=403, detail="permission denied")
-
-        if permission in permissions_for_role("guest"):
-            return Principal("guest", "guest")
-        if not any_users(db):
-            raise HTTPException(
-                status_code=401,
-                detail="no users exist yet; create the first account with `nyagallery setup` on the server",
-            )
-        raise HTTPException(status_code=401, detail="login required")
-
-    return dependency
-
-
-DbSession = Annotated[Session, Depends(get_db)]
-ApiPrincipal = Annotated[Principal, Depends(require_permission("api"))]
-ViewPrincipal = Annotated[Principal, Depends(require_permission("view"))]
-DownloadPrincipal = Annotated[Principal, Depends(require_permission("download"))]
-EditTagsPrincipal = Annotated[Principal, Depends(require_permission("edit_tags"))]
-UploadPrincipal = Annotated[Principal, Depends(require_permission("upload"))]
-DeleteRequestPrincipal = Annotated[Principal, Depends(require_permission("delete_request"))]
-AdminPrincipal = Annotated[Principal, Depends(require_permission("admin"))]
-DeveloperPrincipal = Annotated[Principal, Depends(require_permission("developer"))]
-
-
 def _share_link_by_token(db: Session, token: str) -> ShareLinkModel:
     digest = hash_secret(token)
     row = db.scalar(select(ShareLinkModel).where(ShareLinkModel.token_hash == digest))
@@ -4325,9 +4360,23 @@ def _hidden_post_ratings(principal: Principal) -> tuple[str, ...]:
     return tuple(sorted(tag.split(":", 1)[1] for tag in SENSITIVE_RATING_TAGS))
 
 
-def _require_sensitive_post_view(post: PostModel, principal: Principal) -> None:
-    if post.age_rating and post.age_rating in _hidden_post_ratings(principal):
+def _require_sensitive_post_view(
+    post: PostModel,
+    principal: Principal,
+    *,
+    assets: dict[str, AssetModel] | None = None,
+) -> None:
+    hidden = _hidden_post_ratings(principal)
+    if hidden and is_post_sensitive(post, assets, ratings=hidden):
         raise HTTPException(status_code=403, detail="viewer role required for sensitive content")
+
+
+def _index_assets_on_startup(session: Session, storage: GalleryStorage, catalog: TagCatalog) -> int:
+    indexed = int(session.scalar(select(func.count()).select_from(AssetModel)) or 0)
+    if indexed == 0 and any(storage.metadata_dir.glob("*.json")):
+        result = rebuild_database(session, storage, catalog, replace=False)
+        return result.assets
+    return 0
 
 
 def _index_posts_on_startup(session: Session, post_store: PostStore) -> int:
@@ -4367,19 +4416,6 @@ def _can_view_asset(asset: AssetModel, principal: Principal) -> bool:
         str(asset.age_rating or "").casefold() in SENSITIVE_RATINGS
         or any(tag.tag in SENSITIVE_RATING_TAGS for tag in asset.tags)
     )
-
-
-def _import_job_to_dict(row: ImportJobModel) -> dict[str, object]:
-    total = int(row.total or 0)
-    cursor = int(row.cursor or 0)
-    return {"job_id": row.job_id, "source_type": row.source_type, "status": row.status, "total": total, "cursor": cursor, "succeeded": row.succeeded, "failed": row.failed, "errors": row.errors or [], "failed_indices": row.failed_indices or [], "progress": 100.0 if total == 0 and row.status == "succeeded" else (cursor / total * 100.0 if total else 0.0), "created_at": _datetime_to_iso(row.created_at), "updated_at": _datetime_to_iso(row.updated_at)}
-
-
-def _asset_original_size(storage: GalleryStorage, asset: AssetModel) -> int | None:
-    try:
-        return storage.file_size(asset.original_path)
-    except Exception:
-        return None
 
 
 def _asset_response(storage: GalleryStorage, asset: AssetModel, catalog: TagCatalog) -> dict[str, object]:

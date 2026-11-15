@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import quote
 import uuid
 from types import SimpleNamespace
 
@@ -28,7 +29,7 @@ from nyagallery.auth import (
     verify_password,
     verify_secret,
 )
-from nyagallery.metadata import GalleryMetadata, asset_timestamps
+from nyagallery.metadata import GalleryMetadata, asset_timestamps, normalize_timestamp
 from nyagallery.metadata import utc_now_iso
 from nyagallery.posts import GalleryPost, PostStore
 from nyagallery.security import normalize_security_settings
@@ -300,6 +301,12 @@ class UserModel(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    nickname: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    avatar_mode: Mapped[str] = mapped_column(String(20), default="none")
+    gravatar_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    avatar_custom_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    avatar_file: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(500))
     role: Mapped[str] = mapped_column(String(32), default="viewer")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -803,11 +810,24 @@ def init_database(engine: Engine) -> None:
     # Backfill known legacy events without guessing capture/publication times.
     with Session(engine) as session:
         for asset in session.scalars(select(AssetModel)):
-            values = asset_timestamps({"source": asset.source, "crawl_time": asset.crawl_time, "extra": asset.extra,
-                                       **{key: getattr(asset, key) for key in ("published_at", "captured_at", "uploaded_at", "scraped_at")}})
+            values = asset_timestamps({
+                "source": asset.source,
+                "crawl_time": asset.crawl_time,
+                "artwork_date": asset.artwork_date,
+                "pixiv_upload_date": asset.pixiv_upload_date,
+                "extra": asset.extra,
+                **{key: getattr(asset, key) for key in ("published_at", "captured_at", "uploaded_at", "scraped_at")},
+            })
             for key, value in values.items():
                 setattr(asset, key, value)
+        _backfill_asset_published_at_from_posts(session)
         session.commit()
+    _ensure_column(engine, "users", "nickname", "VARCHAR(80)")
+    _ensure_column(engine, "users", "email", "VARCHAR(255)")
+    _ensure_column(engine, "users", "avatar_mode", "VARCHAR(20) NOT NULL DEFAULT 'none'")
+    _ensure_column(engine, "users", "gravatar_email", "VARCHAR(255)")
+    _ensure_column(engine, "users", "avatar_custom_url", "VARCHAR(1000)")
+    _ensure_column(engine, "users", "avatar_file", "VARCHAR(255)")
     _ensure_column(engine, "access_logs", "asset_key", "VARCHAR(160)")
     _ensure_column(engine, "access_logs", "access_type", "VARCHAR(40)")
     _ensure_column(engine, "user_tokens", "last_used_at", "DATETIME")
@@ -899,8 +919,29 @@ def rebuild_database(
         tag_count += len(tags)
 
     posts = rebuild_posts(session, PostStore(storage.root), replace=replace)
+    _backfill_asset_published_at_from_posts(session)
     session.commit()
     return RebuildResult(asset_count, tag_count, duplicate_count, posts.posts, posts.attachments)
+
+
+def _backfill_asset_published_at_from_posts(session: Session) -> int:
+    """Use linked post.posted_at to fill or refine date-only AssetModel.published_at."""
+    rows = session.execute(
+        select(AssetModel, PostModel.posted_at)
+        .join(PostAttachmentModel, PostAttachmentModel.asset_key == AssetModel.asset_key)
+        .join(PostModel, PostModel.post_key == PostAttachmentModel.post_key)
+        .where(PostModel.posted_at.is_not(None), PostModel.posted_at != "")
+    ).all()
+    updated = 0
+    for asset, posted_at in rows:
+        normalized = normalize_timestamp(posted_at)
+        if not normalized:
+            continue
+        current = asset.published_at
+        if not current or (current.endswith("T00:00:00.000000Z") and not normalized.endswith("T00:00:00.000000Z")):
+            asset.published_at = normalized
+            updated += 1
+    return updated
 
 
 def rebuild_posts(session: Session, store: PostStore, *, replace: bool = True) -> PostRebuildResult:
@@ -968,6 +1009,8 @@ def upsert_post(session: Session, post: GalleryPost) -> PostModel:
 
 
 POST_SORT_KEYS = {"posted_at", "added"}
+SENSITIVE_POST_RATINGS = frozenset({"r18", "r18g"})
+SENSITIVE_POST_RATING_TAGS = frozenset({"rating:r18", "rating:r18g"})
 
 
 def normalize_post_sort(sort: str | None) -> str:
@@ -975,6 +1018,80 @@ def normalize_post_sort(sort: str | None) -> str:
     if key in {"added", "crawl_time", "archived"}:
         return "added"
     return "posted_at"
+
+
+def post_is_sensitive_clause(ratings: Iterable[str] = SENSITIVE_POST_RATINGS):
+    rating_values = sorted({str(rating).strip().casefold() for rating in ratings if str(rating).strip()})
+    if not rating_values:
+        return False
+    rating_tags = [f"rating:{rating}" for rating in rating_values]
+    sensitive_attachment = exists(
+        select(1).where(
+            PostAttachmentModel.post_key == PostModel.post_key,
+            PostAttachmentModel.is_sensitive.is_(True),
+        )
+    )
+    sensitive_asset = exists(
+        select(1)
+        .select_from(PostAttachmentModel)
+        .join(AssetModel, AssetModel.asset_key == PostAttachmentModel.asset_key)
+        .where(
+            PostAttachmentModel.post_key == PostModel.post_key,
+            PostAttachmentModel.asset_key.is_not(None),
+            AssetModel.deletion_status.is_(None),
+            or_(
+                and_(
+                    AssetModel.age_rating.is_not(None),
+                    func.lower(AssetModel.age_rating).in_(rating_values),
+                ),
+                exists(
+                    select(1).where(
+                        AssetTagModel.asset_key == AssetModel.asset_key,
+                        AssetTagModel.tag.in_(rating_tags),
+                    )
+                ),
+            ),
+        )
+    )
+    return or_(
+        and_(
+            PostModel.age_rating.is_not(None),
+            func.lower(PostModel.age_rating).in_(rating_values),
+        ),
+        sensitive_attachment,
+        sensitive_asset,
+    )
+
+
+def _asset_is_sensitive(asset: AssetModel | None, ratings: Iterable[str] = SENSITIVE_POST_RATINGS) -> bool:
+    if asset is None:
+        return False
+    rating_values = {str(rating).strip().casefold() for rating in ratings if str(rating).strip()}
+    if not rating_values:
+        return False
+    if str(asset.age_rating or "").strip().casefold() in rating_values:
+        return True
+    rating_tags = {f"rating:{rating}" for rating in rating_values}
+    return any(str(tag.tag or "").strip().casefold() in rating_tags for tag in (asset.tags or ()))
+
+
+def is_post_sensitive(
+    post: PostModel,
+    assets: dict[str, AssetModel] | None = None,
+    ratings: Iterable[str] = SENSITIVE_POST_RATINGS,
+) -> bool:
+    rating_values = {str(rating).strip().casefold() for rating in ratings if str(rating).strip()}
+    if not rating_values:
+        return False
+    if str(post.age_rating or "").strip().casefold() in rating_values:
+        return True
+    asset_map = assets or {}
+    for attachment in post.attachments:
+        if attachment.is_sensitive:
+            return True
+        if attachment.asset_key and _asset_is_sensitive(asset_map.get(attachment.asset_key), rating_values):
+            return True
+    return False
 
 
 def post_asset_visibility_clause(*, user_id: int | None, is_admin: bool = False):
@@ -1031,15 +1148,47 @@ def count_posts(
     return int(session.scalar(statement) or 0)
 
 
+def count_sensitive_posts(
+    session: Session,
+    *,
+    source: str = "",
+    q: str = "",
+    ratings: Iterable[str] = SENSITIVE_POST_RATINGS,
+    user_id: int | None = None,
+    is_admin: bool = False,
+) -> int:
+    clause = post_is_sensitive_clause(ratings)
+    if clause is False:
+        return 0
+    statement = (
+        _apply_post_filters(
+            select(func.count()).select_from(PostModel),
+            source=source,
+            q=q,
+        )
+        .where(post_asset_visibility_clause(user_id=user_id, is_admin=is_admin))
+        .where(clause)
+    )
+    return int(session.scalar(statement) or 0)
+
+
 def get_post(session: Session, post_key: str) -> PostModel | None:
     return session.get(PostModel, post_key)
 
 
-def post_source_counts(session: Session, *, exclude_ratings: Iterable[str] = ()) -> list[dict[str, object]]:
+def post_source_counts(
+    session: Session,
+    *,
+    q: str = "",
+    exclude_ratings: Iterable[str] = (),
+    user_id: int | None = None,
+    is_admin: bool = False,
+) -> list[dict[str, object]]:
     statement = _apply_post_filters(
         select(PostModel.source, func.count()).group_by(PostModel.source),
+        q=q,
         exclude_ratings=exclude_ratings,
-    )
+    ).where(post_asset_visibility_clause(user_id=user_id, is_admin=is_admin))
     rows = session.execute(statement).all()
     return [
         {"source": source, "count": int(count)}
@@ -1064,6 +1213,11 @@ def posts_attachment_asset_map(session: Session, posts: Iterable[PostModel]) -> 
 
 
 def post_to_dict(post: PostModel, *, assets: dict[str, AssetModel] | None = None) -> dict[str, object]:
+    asset_map = assets or {}
+    attachments = [
+        _post_attachment_to_dict(attachment, asset_map)
+        for attachment in sorted(post.attachments, key=lambda item: item.position)
+    ]
     return {
         "post_key": post.post_key,
         "source": post.source,
@@ -1080,6 +1234,7 @@ def post_to_dict(post: PostModel, *, assets: dict[str, AssetModel] | None = None
         "language": post.language,
         "visibility": post.visibility,
         "age_rating": post.age_rating,
+        "is_sensitive": is_post_sensitive(post, asset_map),
         "tags": list(post.tags or []),
         "canonical_tags": list(post.canonical_tags or []),
         "metrics": dict(post.metrics or {}),
@@ -1088,10 +1243,7 @@ def post_to_dict(post: PostModel, *, assets: dict[str, AssetModel] | None = None
         "repost_of_url": post.repost_of_url,
         "quote_of_url": post.quote_of_url,
         "attachment_count": post.attachment_count,
-        "attachments": [
-            _post_attachment_to_dict(attachment, assets or {})
-            for attachment in sorted(post.attachments, key=lambda item: item.position)
-        ],
+        "attachments": attachments,
     }
 
 
@@ -1105,6 +1257,7 @@ def _post_attachment_to_dict(
     if asset is not None:
         width = width or asset.width
         height = height or asset.height
+    encoded_key = quote(asset.asset_key, safe="") if asset is not None else ""
     return {
         "position": attachment.position,
         "asset_key": attachment.asset_key,
@@ -1115,13 +1268,16 @@ def _post_attachment_to_dict(
         "width": width,
         "height": height,
         "description": attachment.description,
-        "is_sensitive": bool(attachment.is_sensitive),
+        "is_sensitive": bool(attachment.is_sensitive) or _asset_is_sensitive(asset),
         "asset_available": asset is not None,
+        "original_url": (
+            f"/api/assets/{encoded_key}/original" if asset is not None else attachment.remote_url or None
+        ),
         "preview_url": (
-            f"/api/assets/{asset.asset_key}/preview" if asset is not None else attachment.remote_url or None
+            f"/api/assets/{encoded_key}/preview" if asset is not None else attachment.remote_url or None
         ),
         "thumb_url": (
-            f"/api/assets/{asset.asset_key}/thumb"
+            f"/api/assets/{encoded_key}/thumb"
             if asset is not None
             else attachment.thumbnail_url or attachment.remote_url or None
         ),
@@ -1147,9 +1303,9 @@ def _apply_post_filters(statement, *, source: str = "", q: str = "", exclude_rat
         )
     ratings = [rating for rating in exclude_ratings if rating]
     if ratings:
-        statement = statement.where(
-            or_(PostModel.age_rating.is_(None), PostModel.age_rating.notin_(ratings))
-        )
+        clause = post_is_sensitive_clause(ratings)
+        if clause is not False:
+            statement = statement.where(~clause)
     return statement
 
 
@@ -1484,6 +1640,73 @@ def set_user_password(session: Session, username: str, password: str) -> UserMod
     if user is None:
         raise ValueError(f"user not found: {username}")
     user.password_hash = hash_password(password)
+    user.updated_at = now_utc()
+    session.commit()
+    return user
+
+
+def get_user_by_id(session: Session, user_id: int) -> UserModel | None:
+    return session.get(UserModel, user_id)
+
+
+def update_user_profile(
+    session: Session,
+    user_id: int,
+    *,
+    nickname: str | None = None,
+    set_nickname: bool = False,
+    email: str | None = None,
+    set_email: bool = False,
+    avatar_mode: str | None = None,
+    gravatar_email: str | None = None,
+    set_gravatar_email: bool = False,
+    avatar_custom_url: str | None = None,
+    set_avatar_custom_url: bool = False,
+    avatar_file: str | None = None,
+    set_avatar_file: bool = False,
+) -> UserModel:
+    user = session.get(UserModel, user_id)
+    if user is None or not user.is_active:
+        raise ValueError("user not found")
+    if set_nickname:
+        cleaned = (nickname or "").strip()
+        if len(cleaned) > 80:
+            raise ValueError("nickname must be at most 80 characters")
+        user.nickname = cleaned or None
+    if set_email:
+        cleaned_email = (email or "").strip()
+        if cleaned_email:
+            if len(cleaned_email) > 255:
+                raise ValueError("email must be at most 255 characters")
+            local_part, sep, domain_part = cleaned_email.partition("@")
+            if not sep or not local_part or "." not in domain_part or any(ch.isspace() for ch in cleaned_email):
+                raise ValueError("invalid email address")
+        user.email = cleaned_email or None
+        if not set_gravatar_email:
+            user.gravatar_email = cleaned_email or None
+    if avatar_mode is not None:
+        normalized_mode = avatar_mode.strip().casefold()
+        if normalized_mode not in {"none", "gravatar", "custom"}:
+            raise ValueError("avatar_mode must be one of: none, gravatar, custom")
+        user.avatar_mode = normalized_mode
+    if set_gravatar_email:
+        cleaned_email = (gravatar_email or "").strip()
+        if len(cleaned_email) > 255:
+            raise ValueError("gravatar_email must be at most 255 characters")
+        user.gravatar_email = cleaned_email or None
+    if set_avatar_custom_url:
+        cleaned_url = (avatar_custom_url or "").strip()
+        if cleaned_url:
+            if len(cleaned_url) > 1000:
+                raise ValueError("avatar_custom_url must be at most 1000 characters")
+            if not cleaned_url.startswith(("http://", "https://", "/")):
+                raise ValueError("avatar_custom_url must start with http://, https://, or /")
+        user.avatar_custom_url = cleaned_url or None
+    if set_avatar_file:
+        cleaned_file = (avatar_file or "").strip()
+        if cleaned_file and ("/" in cleaned_file or "\\" in cleaned_file or ".." in cleaned_file):
+            raise ValueError("invalid avatar filename")
+        user.avatar_file = cleaned_file or None
     user.updated_at = now_utc()
     session.commit()
     return user
@@ -2760,8 +2983,14 @@ def asset_to_dict(asset: AssetModel, catalog: TagCatalog | None = None) -> dict[
         "height": asset.height,
         "mime_type": asset.mime_type,
         "crawl_time": asset.crawl_time,
-        **asset_timestamps({"source": asset.source, "crawl_time": asset.crawl_time, "extra": asset.extra,
-                            **{key: getattr(asset, key, None) for key in ("published_at", "captured_at", "uploaded_at", "scraped_at")}}),
+        **asset_timestamps({
+            "source": asset.source,
+            "crawl_time": asset.crawl_time,
+            "artwork_date": asset.artwork_date,
+            "pixiv_upload_date": asset.pixiv_upload_date,
+            "extra": asset.extra,
+            **{key: getattr(asset, key, None) for key in ("published_at", "captured_at", "uploaded_at", "scraped_at")},
+        }),
         "artwork_date": asset.artwork_date,
         "pixiv_upload_date": asset.pixiv_upload_date,
         "source_type": asset.source_type,
@@ -3662,7 +3891,13 @@ def _time_sort_expression(columns, sort_key: str):
 
 def _timeline_time_expression(columns, sort_key: str):
     if sort_key == "uploaded_at":
-        return columns.crawl_time
+        return func.coalesce(columns.uploaded_at, columns.crawl_time)
+    if sort_key == "upload_timestamp":
+        return columns.uploaded_at
+    if sort_key == "published_at":
+        return func.coalesce(columns.published_at, columns.artwork_date)
+    if sort_key in {"captured_at", "scraped_at"}:
+        return getattr(columns, sort_key)
     return _time_sort_expression(columns, sort_key)
 
 

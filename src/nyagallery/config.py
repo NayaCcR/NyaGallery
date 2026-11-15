@@ -20,6 +20,7 @@ from nyagallery.secret_crypto import (
 DEFAULT_CONFIG_FILENAME = "nyagallery.toml"
 CONFIG_ENV = "NYAGALLERY_CONFIG"
 PROJECT_REPOSITORY = "https://github.com/NayaCcR/NyaGallery"
+OFFICIAL_GRAVATAR_BASE_URL = "https://www.gravatar.com/avatar"
 MiB = 1024 * 1024
 
 
@@ -49,6 +50,16 @@ class SiteConfig:
     logo_url: str = ""
     layout: str = ""
     private_asset_image: str = "/jelly.jpg"
+    gravatar_source: str = "official"
+    gravatar_custom_url: str = ""
+
+
+def resolve_gravatar_base_url(site: SiteConfig) -> str:
+    if site.gravatar_source == "custom":
+        custom = (site.gravatar_custom_url or "").strip().rstrip("/")
+        if custom.startswith(("http://", "https://")):
+            return custom
+    return OFFICIAL_GRAVATAR_BASE_URL
 
 
 @dataclass(frozen=True)
@@ -273,6 +284,8 @@ def config_to_dict(config: NyaGalleryConfig, *, redact_secrets: bool = False) ->
             "logo_url": config.site.logo_url,
             "layout": config.site.layout,
             "private_asset_image": config.site.private_asset_image,
+            "gravatar_source": config.site.gravatar_source,
+            "gravatar_custom_url": config.site.gravatar_custom_url,
         },
         "pixiv": {
             "refresh_token": pixiv_refresh_token,
@@ -414,6 +427,8 @@ def render_config(config: NyaGalleryConfig) -> str:
         f"logo_url = {_toml_string(config.site.logo_url)}",
         f"layout = {_toml_string(config.site.layout)}",
         f"private_asset_image = {_toml_string(config.site.private_asset_image)}",
+        f"gravatar_source = {_toml_string(config.site.gravatar_source)}",
+        f"gravatar_custom_url = {_toml_string(config.site.gravatar_custom_url)}",
         "",
         "[pixiv]",
         f"refresh_token = {_toml_string(encrypt_secret(config.pixiv.refresh_token or '', secret_key))}",
@@ -637,6 +652,10 @@ def _config_from_dict(data: dict[str, Any], path: Path | None) -> NyaGalleryConf
             logo_url=_str(site.get("logo_url"), ""),
             layout=_str(site.get("layout"), "").strip().casefold(),
             private_asset_image=_str(site.get("private_asset_image"), "/jelly.jpg"),
+            gravatar_source="custom"
+            if _str(site.get("gravatar_source"), "official").strip().casefold() == "custom"
+            else "official",
+            gravatar_custom_url=_str(site.get("gravatar_custom_url"), "").strip(),
         ),
         pixiv=PixivConfig(
             refresh_token=_optional_secret(pixiv.get("refresh_token"), secret_key),

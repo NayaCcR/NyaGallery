@@ -1006,6 +1006,7 @@ class XSyncService:
             mime_type=media.mime_type or None,
             source_type=media.media_type,
             artwork_date=(tweet.created_at or "")[:10] or None,
+            published_at=tweet.created_at or None,
             age_rating="r18" if tweet.possibly_sensitive else None,
             is_animated=True if media.is_video else None,
             uploader_user_id=self.uploader_user_id,

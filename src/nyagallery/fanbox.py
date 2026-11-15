@@ -760,6 +760,7 @@ class FanboxSyncService:
             mime_type=item.mime_type,
             source_type=post.post_type,
             artwork_date=(post.published_at or "")[:10] or None,
+            published_at=post.published_at or None,
             age_rating="r18" if post.has_adult_content else None,
             uploader_user_id=self.uploader_user_id,
             uploader_username=self.uploader_username,

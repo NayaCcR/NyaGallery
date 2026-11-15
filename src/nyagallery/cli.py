@@ -291,7 +291,48 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--access-log", action="store_true", help="Enable uvicorn per-request access logs.")
     serve.add_argument("--network-proxy", dest="command_network_proxy", default=None, help="Default HTTP/HTTPS proxy URL for source requests.")
 
+    plugin_cmd = subparsers.add_parser("plugin", help="Scaffold, validate, test, and develop NyaGallery plugins.")
+    plugin_sub = plugin_cmd.add_subparsers(dest="plugin_action", required=True)
+    p_init = plugin_sub.add_parser("init", help="Create a new third-party plugin scaffold.")
+    p_init.add_argument("name", help="Plugin identifier (lowercase, e.g. community.hello).")
+    p_init.add_argument("--type", dest="plugin_type", default="extension", choices=("extension", "adapter", "theme"))
+    p_init.add_argument("--dir", dest="target_dir", default=None, help="Parent directory (default: current directory).")
+    p_init.add_argument("--title", default=None, help="Human-readable plugin title.")
+
+    p_check = plugin_sub.add_parser("check", help="Validate plugin.json, permissions, API version, and SDK boundaries.")
+    p_check.add_argument("path", help="Path to the plugin folder.")
+
+    p_test = plugin_sub.add_parser("test", help="Run sandbox contract tests (load/enable/route/event/reload/disable/unload).")
+    p_test.add_argument("path", help="Path to the plugin folder.")
+
+    p_dev = plugin_sub.add_parser("dev", help="Watch a plugin folder and re-run contract tests on every edit.")
+    p_dev.add_argument("path", help="Path to the plugin folder.")
+    p_dev.add_argument("--interval", type=float, default=1.0)
+    p_dev.add_argument("--once", action="store_true", help="Run once and exit.")
+
     args = parser.parse_args(argv)
+    if args.command == "plugin":
+        from nyagallery.plugin_cli import check_plugin, dev_plugin_loop, init_plugin_scaffold, test_plugin_contract
+
+        if args.plugin_action == "init":
+            created = init_plugin_scaffold(
+                args.name,
+                plugin_type=args.plugin_type,
+                target_dir=args.target_dir,
+                title=args.title,
+            )
+            print(json.dumps({"ok": True, "path": str(created)}, ensure_ascii=False, indent=2))
+            return 0
+        if args.plugin_action == "check":
+            result = check_plugin(args.path)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["ok"] else 1
+        if args.plugin_action == "test":
+            result = test_plugin_contract(args.path)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["ok"] else 1
+        if args.plugin_action == "dev":
+            return dev_plugin_loop(args.path, interval=args.interval, once=args.once)
     network_proxy = getattr(args, "command_network_proxy", None) or args.network_proxy
     if network_proxy:
         os.environ["NYAGALLERY_NETWORK_PROXY"] = network_proxy

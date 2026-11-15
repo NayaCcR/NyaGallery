@@ -623,6 +623,7 @@ class MisskeySyncService:
             height=file.height,
             mime_type=file.mime_type or None,
             artwork_date=(note.created_at or "")[:10] or None,
+            published_at=note.created_at or None,
             age_rating="r18" if file.is_sensitive else None,
             uploader_user_id=self.uploader_user_id,
             uploader_username=self.uploader_username,

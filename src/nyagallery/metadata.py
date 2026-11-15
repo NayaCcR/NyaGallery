@@ -130,8 +130,13 @@ def asset_timestamps(data: dict[str, Any]) -> dict[str, str | None]:
     def first(*values: Any) -> str | None:
         return next((stamp for value in values if (stamp := normalize_timestamp(value))), None)
     return {
-        "published_at": first(data.get("published_at"), extra.get("published_at"),
-                              extra.get("pixiv_create_date") if source == "pixiv" else None),
+        "published_at": first(
+            data.get("published_at"),
+            extra.get("published_at"),
+            extra.get("pixiv_create_date") if source == "pixiv" else None,
+            data.get("artwork_date"),
+            data.get("pixiv_upload_date") if source == "pixiv" else None,
+        ),
         "captured_at": first(data.get("captured_at"), extra.get("captured_at")),
         "uploaded_at": first(data.get("uploaded_at"), extra.get("uploaded_at"),
                              data.get("crawl_time") if source == "upload" else None),

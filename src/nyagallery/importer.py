@@ -11,9 +11,16 @@ interrupted job resumes where it stopped and ``retry_failed`` only re-runs faile
 
 from __future__ import annotations
 
+import base64
+import datetime as _dt
+import hashlib
+import hmac
 import logging
 import mimetypes
 import threading
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,9 +46,11 @@ LOGGER = logging.getLogger("nyagallery.importer")
 
 MEDIA_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".mp4", ".webm", ".mov"}
 LOCAL_SOURCES = {"local_directory", "nas"}
-SUPPORTED_SOURCES = LOCAL_SOURCES | {"url_list"}
+REMOTE_OBJECT_SOURCES = {"s3", "webdav"}
+SUPPORTED_SOURCES = LOCAL_SOURCES | {"url_list"} | REMOTE_OBJECT_SOURCES
 MAX_ERRORS_KEPT = 50
 MAX_URLS = 5000
+MAX_REMOTE_OBJECTS = 5000
 
 
 class ImportConfigError(ValueError):
@@ -86,6 +95,27 @@ def validate_job_config(source_type: str, config: dict[str, object], allowed_roo
         root = resolve_local_root(str(config.get("path") or ""), allowed_roots)
         normalized["path"] = str(root)
         normalized["recursive"] = bool(config.get("recursive", True))
+    elif source_type == "s3":
+        endpoint = str(config.get("endpoint") or "").strip().rstrip("/")
+        bucket = str(config.get("bucket") or "").strip()
+        if not endpoint.startswith(("http://", "https://")):
+            raise ImportConfigError("source_config.endpoint must be an http:// or https:// URL")
+        if not bucket:
+            raise ImportConfigError("source_config.bucket is required for s3 imports")
+        normalized["endpoint"] = endpoint
+        normalized["bucket"] = bucket
+        normalized["region"] = str(config.get("region") or "us-east-1").strip() or "us-east-1"
+        normalized["prefix"] = str(config.get("prefix") or "").strip().lstrip("/")
+        normalized["access_key_id"] = str(config.get("access_key_id") or "").strip()
+        normalized["access_key_secret"] = str(config.get("access_key_secret") or "").strip()
+    elif source_type == "webdav":
+        endpoint = str(config.get("endpoint") or "").strip().rstrip("/")
+        if not endpoint.startswith(("http://", "https://")):
+            raise ImportConfigError("source_config.endpoint must be an http:// or https:// URL")
+        normalized["endpoint"] = endpoint
+        normalized["root_path"] = str(config.get("root_path") or config.get("prefix") or "").strip().strip("/")
+        normalized["username"] = str(config.get("username") or "").strip()
+        normalized["password"] = str(config.get("password") or "")
     else:
         raw = config.get("urls")
         urls = raw if isinstance(raw, list) else str(raw or "").split()
@@ -101,6 +131,161 @@ def validate_job_config(source_type: str, config: dict[str, object], allowed_roo
     return normalized
 
 
+def _s3_signed_headers(
+    method: str,
+    url: str,
+    *,
+    region: str,
+    access_key_id: str,
+    access_key_secret: str,
+) -> dict[str, str]:
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.netloc
+    if not access_key_id or not access_key_secret:
+        return {"Host": host}
+    now = _dt.datetime.now(_dt.timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    payload_hash = hashlib.sha256(b"").hexdigest()
+    canonical_uri = urllib.parse.quote(parsed.path or "/", safe="/-_.~")
+    query_pairs = sorted(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
+    canonical_query = "&".join(
+        f"{urllib.parse.quote(k, safe='-_.~')}={urllib.parse.quote(v, safe='-_.~')}"
+        for k, v in query_pairs
+    )
+    canonical_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    signed_headers = "host;x-amz-content-sha256;x-amz-date"
+    canonical_request = "\n".join(
+        [method, canonical_uri, canonical_query, canonical_headers, signed_headers, payload_hash]
+    )
+    scope = f"{date_stamp}/{region}/s3/aws4_request"
+    string_to_sign = "\n".join(
+        ["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()]
+    )
+
+    def _sign(key: bytes, msg: str) -> bytes:
+        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+    signing_key = _sign(
+        _sign(_sign(_sign(f"AWS4{access_key_secret}".encode("utf-8"), date_stamp), region), "s3"),
+        "aws4_request",
+    )
+    signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    auth = (
+        f"AWS4-HMAC-SHA256 Credential={access_key_id}/{scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
+    return {
+        "Host": host,
+        "x-amz-date": amz_date,
+        "x-amz-content-sha256": payload_hash,
+        "Authorization": auth,
+    }
+
+
+def _list_s3_items(config: dict[str, object]) -> list[ImportItem]:
+    endpoint = str(config.get("endpoint") or "").rstrip("/")
+    bucket = str(config.get("bucket") or "").strip()
+    region = str(config.get("region") or "us-east-1").strip() or "us-east-1"
+    prefix = str(config.get("prefix") or "").strip().lstrip("/")
+    ak = str(config.get("access_key_id") or "").strip()
+    sk = str(config.get("access_key_secret") or "").strip()
+
+    items: list[ImportItem] = []
+    continuation: str | None = None
+    while len(items) < MAX_REMOTE_OBJECTS:
+        params: dict[str, str] = {"list-type": "2", "max-keys": "1000"}
+        if prefix:
+            params["prefix"] = prefix
+        if continuation:
+            params["continuation-token"] = continuation
+        list_url = f"{endpoint}/{urllib.parse.quote(bucket, safe='')}?{urllib.parse.urlencode(params)}"
+        headers = _s3_signed_headers("GET", list_url, region=region, access_key_id=ak, access_key_secret=sk)
+        req = urllib.request.Request(list_url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            xml_bytes = resp.read(16 * 1024 * 1024)
+        root = ET.fromstring(xml_bytes)
+        for node in root.iter():
+            if node.tag.endswith("Contents"):
+                key_text = ""
+                for child in node:
+                    if child.tag.endswith("Key") and child.text:
+                        key_text = child.text.strip()
+                if not key_text or key_text.endswith("/"):
+                    continue
+                if Path(key_text).suffix.casefold() not in MEDIA_SUFFIXES:
+                    continue
+                obj_url = f"{endpoint}/{urllib.parse.quote(bucket, safe='')}/{urllib.parse.quote(key_text, safe='/')}"
+                items.append(ImportItem(len(items), key_text, obj_url, "s3"))
+                if len(items) >= MAX_REMOTE_OBJECTS:
+                    break
+        next_token = None
+        is_truncated = False
+        for node in root.iter():
+            if node.tag.endswith("IsTruncated") and (node.text or "").strip().lower() == "true":
+                is_truncated = True
+            elif node.tag.endswith("NextContinuationToken") and node.text:
+                next_token = node.text.strip()
+        if not is_truncated or not next_token:
+            break
+        continuation = next_token
+    return items
+
+
+def _webdav_auth_headers(config: dict[str, object]) -> dict[str, str]:
+    username = str(config.get("username") or "").strip()
+    password = str(config.get("password") or "")
+    if not username and not password:
+        return {}
+    token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
+def _list_webdav_items(config: dict[str, object]) -> list[ImportItem]:
+    endpoint = str(config.get("endpoint") or "").rstrip("/")
+    root_path = str(config.get("root_path") or "").strip().strip("/")
+    base_url = f"{endpoint}/{urllib.parse.quote(root_path, safe='/')}" if root_path else f"{endpoint}/"
+    if not base_url.endswith("/"):
+        base_url += "/"
+    headers = {"Depth": "infinity", **_webdav_auth_headers(config)}
+    req = urllib.request.Request(base_url, headers=headers, method="PROPFIND")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            xml_bytes = resp.read(16 * 1024 * 1024)
+    except Exception:
+        # Some WebDAV servers reject Depth: infinity; retry with Depth: 1.
+        headers["Depth"] = "1"
+        req = urllib.request.Request(base_url, headers=headers, method="PROPFIND")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            xml_bytes = resp.read(16 * 1024 * 1024)
+    root = ET.fromstring(xml_bytes)
+    items: list[ImportItem] = []
+    seen: set[str] = set()
+    for node in root.iter():
+        if not node.tag.endswith("response"):
+            continue
+        href = ""
+        is_collection = False
+        for child in node.iter():
+            if child.tag.endswith("href") and child.text and not href:
+                href = child.text.strip()
+            elif child.tag.endswith("collection"):
+                is_collection = True
+        if not href or is_collection or href.endswith("/"):
+            continue
+        full_url = urllib.parse.urljoin(base_url, href)
+        decoded_name = urllib.parse.unquote(urllib.parse.urlsplit(full_url).path)
+        if Path(decoded_name).suffix.casefold() not in MEDIA_SUFFIXES:
+            continue
+        if full_url in seen:
+            continue
+        seen.add(full_url)
+        items.append(ImportItem(len(items), decoded_name.lstrip("/"), full_url, "webdav"))
+        if len(items) >= MAX_REMOTE_OBJECTS:
+            break
+    return items
+
+
 def list_items(source_type: str, config: dict[str, object], allowed_roots: Iterable[str]) -> list[ImportItem]:
     if source_type in LOCAL_SOURCES:
         root = resolve_local_root(str(config.get("path") or ""), allowed_roots)
@@ -114,6 +299,10 @@ def list_items(source_type: str, config: dict[str, object], allowed_roots: Itera
                 continue
             items.append(ImportItem(len(items), path.relative_to(root).as_posix(), str(resolved), "file"))
         return items
+    if source_type == "s3":
+        return _list_s3_items(config)
+    if source_type == "webdav":
+        return _list_webdav_items(config)
     urls = config.get("urls") or []
     return [ImportItem(index, f"url-{index}", str(url), "url") for index, url in enumerate(urls)]
 
@@ -274,8 +463,9 @@ class ImportRunner:
             return owner_id, (user.username if user else "import")
 
     # ---- one item -----------------------------------------------------------------------
-    def _read(self, item: ImportItem) -> tuple[bytes, str, str | None]:
+    def _read(self, item: ImportItem, config: dict[str, object] | None = None) -> tuple[bytes, str, str | None]:
         limit = max(1, int(self.max_file_bytes()))
+        cfg = config or {}
         if item.kind == "file":
             path = Path(item.location)
             size = path.stat().st_size
@@ -284,13 +474,36 @@ class ImportRunner:
             content = path.read_bytes()
             mime = mimetypes.guess_type(path.name)[0]
             return content, path.name, mime
+        if item.kind == "s3":
+            headers = _s3_signed_headers(
+                "GET",
+                item.location,
+                region=str(cfg.get("region") or "us-east-1"),
+                access_key_id=str(cfg.get("access_key_id") or ""),
+                access_key_secret=str(cfg.get("access_key_secret") or ""),
+            )
+            req = urllib.request.Request(item.location, headers=headers, method="GET")
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                content = resp.read(limit + 1)
+                if len(content) > limit:
+                    raise ValueError(f"object exceeds import limit ({limit} bytes)")
+                mime = resp.headers.get("Content-Type") or mimetypes.guess_type(item.key)[0]
+            return content, Path(item.key).name, mime
+        if item.kind == "webdav":
+            req = urllib.request.Request(item.location, headers=_webdav_auth_headers(cfg), method="GET")
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                content = resp.read(limit + 1)
+                if len(content) > limit:
+                    raise ValueError(f"object exceeds import limit ({limit} bytes)")
+                mime = resp.headers.get("Content-Type") or mimetypes.guess_type(item.key)[0]
+            return content, Path(item.key).name, mime
         remote = fetch_remote_image(item.location, limit)
         return remote.content, remote.filename, remote.content_type
 
     def _ingest(self, item: ImportItem, config: dict[str, object], owner: tuple[int | None, str]) -> tuple[bool, str]:
         owner_id, owner_name = owner
         try:
-            content, filename, mime = self._read(item)
+            content, filename, mime = self._read(item, config)
         except (OSError, ValueError, RemoteImageError) as exc:
             return False, str(getattr(exc, "detail", None) or exc)[:200]
         sniffed = sniff_media_type(content)
