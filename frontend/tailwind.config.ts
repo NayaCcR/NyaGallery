@@ -57,9 +57,25 @@ const config: Config = {
           from: { opacity: "0" },
           to: { opacity: "1" },
         },
+        "fade-up": {
+          from: { opacity: "0", transform: "translateY(14px) scale(0.99)" },
+          to: { opacity: "1", transform: "translateY(0) scale(1)" },
+        },
         "scale-in": {
-          from: { opacity: "0", transform: "scale(0.96)" },
+          from: { opacity: "0", transform: "scale(0.92)" },
           to: { opacity: "1", transform: "scale(1)" },
+        },
+        "pop-in": {
+          from: { opacity: "0", transform: "translateY(-8px) scale(0.94)" },
+          to: { opacity: "1", transform: "translateY(0) scale(1)" },
+        },
+        "slide-down": {
+          from: { opacity: "0", transform: "translateY(-14px)" },
+          to: { opacity: "1", transform: "translateY(0)" },
+        },
+        "slide-in-right": {
+          from: { opacity: "0", transform: "translateX(28px) scale(0.95)" },
+          to: { opacity: "1", transform: "translateX(0) scale(1)" },
         },
         shimmer: {
           "0%": { backgroundPosition: "-200% 0" },
@@ -67,8 +83,12 @@ const config: Config = {
         },
       },
       animation: {
-        "fade-in": "fade-in 0.2s ease-out",
-        "scale-in": "scale-in 0.16s ease-out",
+        "fade-in": "fade-in 0.28s cubic-bezier(0.22, 1, 0.36, 1)",
+        "fade-up": "fade-up 0.46s cubic-bezier(0.16, 1, 0.3, 1) both",
+        "scale-in": "scale-in 0.34s cubic-bezier(0.16, 1, 0.3, 1)",
+        "pop-in": "pop-in 0.32s cubic-bezier(0.22, 1.18, 0.36, 1) both",
+        "slide-down": "slide-down 0.38s cubic-bezier(0.16, 1, 0.3, 1) both",
+        "slide-in-right": "slide-in-right 0.38s cubic-bezier(0.22, 1.12, 0.36, 1) both",
         shimmer: "shimmer 2s linear infinite",
       },
     },
