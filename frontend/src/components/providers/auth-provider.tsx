@@ -14,6 +14,7 @@ type AuthContextValue = {
   login: (username: string, password: string, remember?: boolean) => Promise<MeResponse>;
   register: (username: string, password: string, inviteCode?: string, remember?: boolean) => Promise<MeResponse>;
   logout: () => Promise<void>;
+  refreshMe: () => void;
   ready: boolean;
   me: MeResponse | null;
   meLoading: boolean;
@@ -60,6 +61,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSessionVersion((value) => value + 1);
   }, []);
 
+  const refreshMe = useCallback(() => {
+    setSessionVersion((value) => value + 1);
+  }, []);
+
   const meQuery = useMe(sessionVersion);
   const me = meQuery.data ?? null;
   const token = me && me.role !== "guest" ? SESSION_MARKER : null;
@@ -72,11 +77,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       register,
       logout,
+      refreshMe,
       ready: authReady,
       me,
       meLoading: meQuery.isFetching,
     }),
-    [token, setToken, login, register, logout, authReady, me, meQuery.isFetching]
+    [token, setToken, login, register, logout, refreshMe, authReady, me, meQuery.isFetching]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

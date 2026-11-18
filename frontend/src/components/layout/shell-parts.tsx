@@ -33,13 +33,13 @@ export function NavLink({
       title={label}
       onClick={onClick}
       className={cn(
-        "flex h-10 items-center gap-3 rounded-lg border-l-2 border-transparent px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground",
+        "group flex h-10 items-center gap-3 rounded-lg border-l-2 border-transparent px-3 text-sm font-medium text-muted-foreground transition-all duration-150 hover:bg-muted/70 hover:text-foreground active:scale-[0.985]",
         nested && "h-9 text-xs",
         collapsed && "justify-center border-l-0 px-0",
         active && "border-primary bg-primary/10 text-primary shadow-sm"
       )}
     >
-      <Icon className={cn("shrink-0", collapsed ? "h-5 w-5" : "h-4 w-4")} />
+      <Icon className={cn("shrink-0 transition-transform duration-200 group-hover:scale-105", collapsed ? "h-5 w-5" : "h-4 w-4")} />
       <span className={collapsed ? "sr-only" : "truncate"}>{label}</span>
     </Link>
   );

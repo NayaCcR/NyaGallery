@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Bell, CheckCheck, LogIn, LogOut, Settings, SlidersHorizontal, User } from "lucide-react";
+import { Bell, CheckCheck, LogIn, LogOut, Settings, SlidersHorizontal, User, UserCircle2 } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useI18n } from "@/components/providers/locale-provider";
 import { localizedNotification, notificationHref, useNotifications } from "@/components/providers/notifications-provider";
 import { Button } from "@/components/ui/button";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import { cn } from "@/lib/utils";
 import { NyaApi } from "@/lib/api";
 import type { NotificationItem, NotificationPreferences } from "@/lib/types";
@@ -73,6 +74,7 @@ export function UserMenu() {
   }
 
   const canManage = Boolean(me?.permissions?.includes("upload") || me?.permissions?.includes("admin"));
+  const displayName = me?.nickname || me?.username || t("auth.signedIn");
 
   return (
     <div className="relative" ref={rootRef}>
@@ -85,7 +87,7 @@ export function UserMenu() {
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <User className="h-4 w-4" />
+        <UserAvatar src={me?.avatar_url} name={displayName} size="sm" />
         {unread > 0 && (
           <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground ring-2 ring-background">
             {unread > 99 ? "99+" : unread}
@@ -95,14 +97,17 @@ export function UserMenu() {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-1.5rem))] origin-top-right animate-scale-in overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+          className="nya-glass-float animate-pop-in absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-1.5rem))] origin-top-right overflow-hidden rounded-xl text-popover-foreground"
         >
           <div className="flex items-center gap-3 border-b border-border px-4 py-3">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
-              <User className="h-4 w-4" />
-            </div>
+            <UserAvatar src={me?.avatar_url} name={displayName} size="md" />
             <div className="min-w-0">
-              <div className="truncate text-sm font-medium">{me?.username || t("auth.signedIn")}</div>
+              <div className="truncate text-sm font-medium">
+                {displayName}
+                {me?.nickname && me?.username && me.nickname !== me.username && (
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">@{me.username}</span>
+                )}
+              </div>
               <div className="truncate text-xs text-muted-foreground">
                 {me?.role} · {me?.auth_method === "bearer" ? t("auth.apiTokenSession") : t("auth.cookieSession")}
               </div>
@@ -165,6 +170,14 @@ export function UserMenu() {
           </div>
 
           <div className="border-t border-border p-1">
+            <Link
+              href="/admin?section=accounts"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center gap-2 rounded px-3 py-2 text-sm hover:bg-accent"
+            >
+              <UserCircle2 className="h-4 w-4" /> {t("admin.accounts.profileTitle")}
+            </Link>
             {canManage && (
               <Link
                 href="/admin"

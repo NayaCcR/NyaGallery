@@ -1,7 +1,9 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { DEFAULT_PALETTE, PALETTE_STORAGE_KEY, isThemePalette, type ThemePaletteId } from "@/lib/theme-palettes";
+import { runThemeTransition, type ThemeTransitionOrigin } from "@/lib/theme-transitions";
 
 export type Theme = "light" | "dark" | "system";
 
@@ -9,9 +11,9 @@ type ThemeContextValue = {
   theme: Theme;
   resolved: "light" | "dark";
   palette: ThemePaletteId;
-  setTheme: (theme: Theme) => void;
-  setPalette: (palette: ThemePaletteId) => void;
-  toggle: () => void;
+  setTheme: (theme: Theme, origin?: ThemeTransitionOrigin) => void;
+  setPalette: (palette: ThemePaletteId, origin?: ThemeTransitionOrigin) => void;
+  toggle: (origin?: ThemeTransitionOrigin) => void;
 };
 
 const STORAGE_KEY = "nya.theme";
@@ -65,9 +67,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => media.removeEventListener("change", listener);
   }, [theme]);
 
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
-    setResolved(applyTheme(next));
+  const setTheme = useCallback((next: Theme, origin?: ThemeTransitionOrigin) => {
+    runThemeTransition(() => {
+      const nextResolved = applyTheme(next);
+      flushSync(() => {
+        setThemeState(next);
+        setResolved(nextResolved);
+      });
+    }, origin);
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch {
@@ -75,9 +82,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const setPalette = useCallback((next: ThemePaletteId) => {
-    setPaletteState(next);
-    applyPalette(next);
+  const setPalette = useCallback((next: ThemePaletteId, origin?: ThemeTransitionOrigin) => {
+    runThemeTransition(() => {
+      applyPalette(next);
+      flushSync(() => {
+        setPaletteState(next);
+      });
+    }, origin);
     try {
       localStorage.setItem(PALETTE_STORAGE_KEY, next);
     } catch {
@@ -85,9 +96,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const toggle = useCallback(() => {
-    setTheme(resolved === "dark" ? "light" : "dark");
-  }, [resolved, setTheme]);
+  const toggle = useCallback(
+    (origin?: ThemeTransitionOrigin) => {
+      setTheme(resolved === "dark" ? "light" : "dark", origin);
+    },
+    [resolved, setTheme]
+  );
 
   const value = useMemo<ThemeContextValue>(
     () => ({ theme, resolved, palette, setTheme, setPalette, toggle }),

@@ -1,7 +1,7 @@
 "use client";
 
 import { Slot } from "@/components/ui/slot";
-import { forwardRef, type ButtonHTMLAttributes } from "react";
+import { forwardRef, type ButtonHTMLAttributes, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 
 type Variant = "default" | "secondary" | "outline" | "ghost" | "destructive" | "link";
@@ -9,14 +9,15 @@ type Size = "sm" | "md" | "lg" | "icon";
 
 const VARIANT: Record<Variant, string> = {
   default:
-    "button-glow-primary bg-primary text-primary-foreground hover:-translate-y-px hover:bg-primary/90 shadow-sm",
+    "nya-btn-spring button-glow-primary bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm",
   secondary:
-    "button-glow-secondary bg-secondary text-secondary-foreground hover:-translate-y-px hover:bg-secondary/80",
+    "nya-btn-spring button-glow-secondary bg-secondary text-secondary-foreground hover:bg-secondary/85",
   outline:
-    "button-glow-secondary border border-input bg-transparent hover:-translate-y-px hover:bg-accent hover:text-accent-foreground",
-  ghost: "control-glow hover:bg-accent hover:text-accent-foreground",
+    "nya-btn-spring button-glow-secondary border border-input bg-transparent hover:border-primary/45 hover:bg-accent hover:text-accent-foreground",
+  ghost:
+    "nya-btn-spring control-glow hover:bg-accent hover:text-accent-foreground",
   destructive:
-    "bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-sm",
+    "nya-btn-spring bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-sm",
   link: "text-primary underline-offset-4 hover:underline",
 };
 
@@ -31,16 +32,58 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
   asChild?: boolean;
+  magnetic?: boolean;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "default", size = "md", asChild, ...props }, ref) => {
+  (
+    {
+      className,
+      variant = "default",
+      size = "md",
+      asChild,
+      magnetic = variant !== "link",
+      onPointerMove,
+      onPointerLeave,
+      ...props
+    },
+    ref
+  ) => {
     const Comp = asChild ? Slot : "button";
+
+    const handlePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+      onPointerMove?.(event);
+      if (!magnetic || event.pointerType === "touch") return;
+      const el = event.currentTarget;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const dx = (x / rect.width - 0.5) * 7;
+      const dy = (y / rect.height - 0.5) * 6;
+      el.dataset.magnet = "true";
+      el.style.setProperty("--nya-mx", `${x.toFixed(1)}px`);
+      el.style.setProperty("--nya-my", `${y.toFixed(1)}px`);
+      el.style.setProperty("--nya-tx", `${dx.toFixed(2)}px`);
+      el.style.setProperty("--nya-ty", `${dy.toFixed(2)}px`);
+    };
+
+    const handlePointerLeave = (event: PointerEvent<HTMLButtonElement>) => {
+      onPointerLeave?.(event);
+      if (!magnetic) return;
+      const el = event.currentTarget;
+      delete el.dataset.magnet;
+      el.style.setProperty("--nya-tx", "0px");
+      el.style.setProperty("--nya-ty", "0px");
+    };
+
     return (
       <Comp
         ref={ref as never}
+        onPointerMove={handlePointerMove as never}
+        onPointerLeave={handlePointerLeave as never}
         className={cn(
-    "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-[background-color,border-color,box-shadow,transform,color] focus-ring disabled:pointer-events-none disabled:opacity-50",
+          "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium focus-ring disabled:pointer-events-none disabled:opacity-50",
           VARIANT[variant],
           SIZE[size],
           className

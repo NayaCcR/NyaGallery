@@ -4,6 +4,7 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LocaleProvider } from "./locale-provider";
 import { ThemeProvider } from "./theme-provider";
+import { ThemeSlotProvider } from "@/lib/theme-slots";
 import { AuthProvider } from "./auth-provider";
 import { ContentPreferencesProvider } from "./content-preferences-provider";
 import { ToastProvider } from "./toast-provider";
@@ -27,13 +28,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={client}>
       <LocaleProvider>
         <ThemeProvider>
-          <AuthProvider>
-            <ContentPreferencesProvider>
-              <ToastProvider>
-                <NotificationsProvider>{children}</NotificationsProvider>
-              </ToastProvider>
-            </ContentPreferencesProvider>
-          </AuthProvider>
+          <ThemeSlotProvider>
+            <AuthProvider>
+              <ContentPreferencesProvider>
+                <ToastProvider>
+                  <NotificationsProvider>{children}</NotificationsProvider>
+                </ToastProvider>
+              </ContentPreferencesProvider>
+            </AuthProvider>
+          </ThemeSlotProvider>
         </ThemeProvider>
       </LocaleProvider>
     </QueryClientProvider>

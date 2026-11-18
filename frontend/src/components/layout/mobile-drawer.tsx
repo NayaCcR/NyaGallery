@@ -16,12 +16,12 @@ export function MobileDrawer({ model }: { model: ShellModel }) {
         type="button"
         onClick={model.onCloseMobile}
         aria-label={t("common.close")}
-        className="fixed inset-0 top-16 z-30 bg-slate-950/35 backdrop-blur-[1px] lg:hidden"
+        className="fixed inset-0 top-16 z-30 animate-fade-in bg-slate-950/35 backdrop-blur-[2px] lg:hidden"
       />
       <aside
         id="mobile-navigation-drawer"
         aria-label={t("layout.nav.open")}
-        className="mobile-drawer fixed inset-x-3 top-16 z-40 grid max-h-[calc(100vh-5rem)] gap-5 overflow-y-auto rounded-b-xl border border-border/80 bg-popover/95 p-4 text-popover-foreground shadow-2xl backdrop-blur-xl lg:hidden"
+        className="mobile-drawer nya-glass-float fixed inset-x-3 top-16 z-40 grid max-h-[calc(100vh-5rem)] animate-slide-down gap-5 overflow-y-auto rounded-b-xl p-4 text-popover-foreground lg:hidden"
       >
         <nav className="space-y-5">
           {model.groups.map((group) => (

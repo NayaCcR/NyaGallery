@@ -6,6 +6,7 @@ import { MobileDrawer } from "@/components/layout/mobile-drawer";
 import { ShellActions } from "@/components/layout/shell-actions";
 import { NavLink, ShellFooter } from "@/components/layout/shell-parts";
 import { useI18n } from "@/components/providers/locale-provider";
+import { ThemeSlot } from "@/lib/theme-slots";
 import { cn } from "@/lib/utils";
 import type { ShellModel, ShellNavItem } from "@/components/layout/shell-model";
 
@@ -30,7 +31,8 @@ export function TopbarShell({ model, children }: { model: ShellModel; children: 
             ))}
           </nav>
 
-          <div className="ml-auto shrink-0 md:ml-0">
+          <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-0">
+            <ThemeSlot name="header.actions" props={{ layout: "topbar" }} />
             <div className="desktop-shell-actions hidden items-center rounded-lg border border-border/80 bg-muted/45 p-1 shadow-sm md:flex">
               <ShellActions layout={model.layout} switchable={model.layoutSwitchable} onChangeLayout={model.onChangeLayout} />
             </div>

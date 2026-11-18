@@ -60,7 +60,7 @@ export function TagChipInput({
     <div
       onClick={() => inputRef.current?.focus()}
       className={cn(
-        "flex flex-wrap items-center gap-1.5 rounded-md border border-input bg-transparent transition-colors focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-ring/40",
+        "nya-input-alive flex flex-wrap items-center gap-1.5 rounded-lg border border-input bg-background",
         small ? "min-h-[32px] px-1.5 py-1" : "min-h-[36px] px-2 py-1.5",
         disabled && "pointer-events-none opacity-60"
       )}
@@ -68,7 +68,7 @@ export function TagChipInput({
       {tags.map((tag, idx) => (
         <span
           key={`${tag}-${idx}`}
-          className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-xs"
+          className="animate-pop-in inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-xs"
         >
           <span className="font-medium">{getLabel ? getLabel(tag) : tag.replace(/_/g, " ")}</span>
           <button
@@ -94,7 +94,7 @@ export function TagChipInput({
         autoComplete="off"
         disabled={disabled}
         className={cn(
-          "flex-1 min-w-[100px] bg-transparent text-sm outline-none placeholder:text-muted-foreground",
+          "nya-raw-input flex-1 min-w-[100px] bg-transparent text-sm outline-none placeholder:text-muted-foreground",
           small ? "px-0.5 py-0" : "px-1 py-0.5"
         )}
       />

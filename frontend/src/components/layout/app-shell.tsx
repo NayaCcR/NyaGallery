@@ -17,10 +17,13 @@ import type { LucideIcon } from "lucide-react";
 import { ADMIN_SECTION_ICONS } from "@/lib/admin-section-icons";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import { TopbarShell } from "@/components/layout/topbar-shell";
+import { ScrollToTopButton } from "@/components/layout/scroll-to-top";
+import { CursorAura } from "@/components/layout/cursor-aura";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useI18n } from "@/components/providers/locale-provider";
 import { usePlugins } from "@/hooks/use-plugins";
 import { useSiteConfig } from "@/lib/hooks";
+import { ThemeSlot, useThemePackage } from "@/lib/theme-slots";
 import { DEFAULT_REPOSITORY_URL, resolveBranding, resolveDefaultLayout, type LayoutStyle } from "@/lib/branding";
 import {
   ADMIN_SECTION_ORDER,
@@ -74,6 +77,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { isSectionAvailable } = usePlugins();
   const { t } = useI18n();
   const { data: siteConfig } = useSiteConfig();
+  const { activeTheme } = useThemePackage();
 
   const defaultLayout = resolveDefaultLayout(siteConfig);
   const branding = resolveBranding(siteConfig);
@@ -168,7 +172,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const Shell = layout === "topbar" ? TopbarShell : SidebarShell;
-  return <Shell model={model}>{children}</Shell>;
+  const transitionKey = pathname === "/admin" ? `${pathname}:${adminSection}` : pathname;
+  const ActiveShell = activeTheme.Shell ?? Shell;
+  const pageContent = (
+    <>
+      <CursorAura />
+      <div key={transitionKey} className="nya-page-enter relative z-10">
+        {children}
+      </div>
+      <ScrollToTopButton />
+    </>
+  );
+  const renderedShell = <ActiveShell model={model}>{pageContent}</ActiveShell>;
+
+  return (
+    <ThemeSlot
+      name="shell.layout"
+      props={{ model, children: pageContent, fallback: renderedShell }}
+      fallback={renderedShell}
+    />
+  );
 }
 
 function isActivePath(pathname: string | null, href: string): boolean {

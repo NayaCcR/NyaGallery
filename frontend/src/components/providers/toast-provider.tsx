@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +13,8 @@ type Toast = {
   variant: ToastVariant;
   title?: string;
   href?: string;
+  durationMs: number;
+  leaving?: boolean;
 };
 
 type ToastOptions = { title?: string; href?: string; durationMs?: number };
@@ -26,22 +28,38 @@ type ToastContextValue = {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 const MAX_VISIBLE = 4;
+const EXIT_MS = 280;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const dismiss = useCallback((id: number) => {
+  const remove = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
+
+  const dismiss = useCallback(
+    (id: number) => {
+      setToasts((prev) =>
+        prev.map((toast) => (toast.id === id ? { ...toast, leaving: true } : toast))
+      );
+      window.setTimeout(() => remove(id), EXIT_MS);
+    },
+    [remove]
+  );
 
   const push = useCallback(
     (message: string, variant: ToastVariant = "default", options: ToastOptions = {}) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev, { id, message, variant, title: options.title, href: options.href }].slice(-MAX_VISIBLE));
-      const duration = options.durationMs ?? (variant === "error" ? 6000 : variant === "notification" ? 8000 : 3500);
-      window.setTimeout(() => dismiss(id), duration);
+      const durationMs =
+        options.durationMs ??
+        (variant === "error" ? 6000 : variant === "notification" ? 8000 : 3500);
+      setToasts((prev) =>
+        [...prev, { id, message, variant, title: options.title, href: options.href, durationMs }].slice(
+          -MAX_VISIBLE
+        )
+      );
     },
-    [dismiss]
+    []
   );
 
   const value = useMemo<ToastContextValue>(
@@ -71,7 +89,40 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 }
 
 function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
-  const Icon = toast.variant === "success" ? CheckCircle2 : toast.variant === "error" ? XCircle : toast.variant === "notification" ? Bell : Info;
+  const remainingRef = useRef(toast.durationMs);
+  const startedAtRef = useRef<number>(Date.now());
+  const timerRef = useRef<number | null>(null);
+
+  const startTimer = useCallback(() => {
+    if (toast.leaving) return;
+    startedAtRef.current = Date.now();
+    timerRef.current = window.setTimeout(onDismiss, Math.max(200, remainingRef.current));
+  }, [onDismiss, toast.leaving]);
+
+  const pauseTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAtRef.current));
+    }
+  }, []);
+
+  useEffect(() => {
+    startTimer();
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, [startTimer]);
+
+  const Icon =
+    toast.variant === "success"
+      ? CheckCircle2
+      : toast.variant === "error"
+        ? XCircle
+        : toast.variant === "notification"
+          ? Bell
+          : Info;
+
   const body = (
     <div className="flex min-w-0 flex-1 items-start gap-2.5">
       <Icon
@@ -89,32 +140,49 @@ function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
       </div>
     </div>
   );
+
   return (
     <div
       role={toast.variant === "error" ? "alert" : "status"}
+      onMouseEnter={pauseTimer}
+      onMouseLeave={startTimer}
       className={cn(
-        "pointer-events-auto flex animate-scale-in items-start gap-2 rounded-lg border bg-card/95 px-3 py-2.5 text-card-foreground shadow-lg backdrop-blur",
+        "group nya-glass-float pointer-events-auto relative overflow-hidden rounded-xl px-3 py-2.5 text-card-foreground transition-all duration-300 ease-[cubic-bezier(.16,1,.3,1)]",
+        toast.leaving ? "translate-x-8 scale-95 opacity-0" : "animate-slide-in-right",
         toast.variant === "success" && "border-emerald-500/40",
         toast.variant === "error" && "border-destructive/45",
         toast.variant === "notification" && "border-primary/40",
-        toast.variant === "default" && "border-border"
+        toast.variant === "default" && "border-border/80"
       )}
     >
-      {toast.href ? (
-        <Link href={toast.href} onClick={onDismiss} className="flex min-w-0 flex-1 hover:opacity-90">
-          {body}
-        </Link>
-      ) : (
-        body
-      )}
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="Dismiss"
-        className="-mr-1 grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-ring"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+      <div className="flex items-start gap-2">
+        {toast.href ? (
+          <Link href={toast.href} onClick={onDismiss} className="flex min-w-0 flex-1 hover:opacity-90">
+            {body}
+          </Link>
+        ) : (
+          body
+        )}
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss"
+          className="-mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-ring"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <span
+        aria-hidden="true"
+        style={{ ["--toast-duration" as string]: `${toast.durationMs}ms` }}
+        className={cn(
+          "nya-toast-bar absolute inset-x-0 bottom-0 h-[2px] opacity-65",
+          toast.variant === "success" && "bg-emerald-500",
+          toast.variant === "error" && "bg-destructive",
+          toast.variant === "notification" && "bg-primary",
+          toast.variant === "default" && "bg-muted-foreground/60"
+        )}
+      />
     </div>
   );
 }

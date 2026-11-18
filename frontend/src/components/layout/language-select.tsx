@@ -48,7 +48,7 @@ export function LanguageSelect() {
         <div
           role="menu"
           aria-label={t("language.select")}
-          className="language-popover absolute right-0 top-[calc(100%+0.5rem)] z-50 min-w-[172px] overflow-hidden rounded-xl border border-border/80 bg-popover/95 p-1.5 text-popover-foreground shadow-2xl backdrop-blur-xl"
+          className="language-popover nya-glass-float animate-pop-in absolute right-0 top-[calc(100%+0.5rem)] z-50 min-w-[172px] origin-top-right overflow-hidden rounded-xl p-1.5 text-popover-foreground"
         >
           {localeOptions.map((option) => {
             const active = option.code === locale;

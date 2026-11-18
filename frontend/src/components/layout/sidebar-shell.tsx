@@ -6,6 +6,7 @@ import { MobileDrawer } from "@/components/layout/mobile-drawer";
 import { ShellActions } from "@/components/layout/shell-actions";
 import { NavLink, ShellFooter } from "@/components/layout/shell-parts";
 import { useI18n } from "@/components/providers/locale-provider";
+import { ThemeSlot } from "@/lib/theme-slots";
 import { cn } from "@/lib/utils";
 import type { ShellModel } from "@/components/layout/shell-model";
 
@@ -21,7 +22,7 @@ export function SidebarShell({ model, children }: { model: ShellModel; children:
       <aside
         aria-label={t("layout.header.workspace")}
         className={cn(
-          "side-shell fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-border/80 bg-card/75 backdrop-blur-xl transition-[width] duration-200 lg:flex",
+          "side-shell fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-border/80 bg-card/75 backdrop-blur-xl transition-[width] duration-300 ease-[cubic-bezier(.16,1,.3,1)] lg:flex",
           model.sidebarCollapsed ? "is-collapsed w-20" : "w-64"
         )}
       >
@@ -71,6 +72,7 @@ export function SidebarShell({ model, children }: { model: ShellModel; children:
         </nav>
 
         <div className={cn("border-t border-border/80 p-3", model.sidebarCollapsed && "px-2")}>
+          <ThemeSlot name="sidebar.footer" props={{ collapsed: model.sidebarCollapsed }} />
           {!model.sidebarCollapsed && <p className="mb-3 px-2 text-[11px] leading-5 text-muted-foreground">{t("layout.header.workspace")}</p>}
           <button
             type="button"
@@ -95,7 +97,7 @@ export function SidebarShell({ model, children }: { model: ShellModel; children:
       </header>
       <MobileDrawer model={model} />
 
-      <div className={cn("min-h-screen transition-[padding] duration-200", model.sidebarCollapsed ? "lg:pl-20" : "lg:pl-64")}>
+      <div className={cn("min-h-screen transition-[padding] duration-300 ease-[cubic-bezier(.16,1,.3,1)]", model.sidebarCollapsed ? "lg:pl-20" : "lg:pl-64")}>
         {/* Sidebar mode intentionally keeps only this compact action row on desktop. */}
         <div className="desktop-page-tools hidden h-16 items-center justify-between border-b border-border/80 px-6 lg:flex">
           <span className="text-xs text-muted-foreground">
