@@ -3,6 +3,8 @@
 import { Activity, Ban, CalendarDays, Download, Gauge, History, ListChecks, RefreshCw, RotateCcw, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DateTimePicker } from "@/components/ui/date-time-picker";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { EmptyLine } from "@/components/admin/admin-fields";
 import {
   TranscodeJobRow,
@@ -220,9 +222,27 @@ export function AdminOperationsPanel({
                 <CalendarDays className="h-3.5 w-3.5" /> {t("admin.ops.dateRange")}
               </span>
               <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
-                <input type="date" value={transcodeFrom} max={transcodeTo || undefined} onChange={(event) => setTranscodeFrom(event.target.value)} className={dateInputClass} aria-label={t("admin.ops.transcodeFrom")} title={t("admin.ops.transcodeFrom")} />
+                <DateTimePicker
+                  mode="date"
+                  value={transcodeFrom}
+                  max={transcodeTo || undefined}
+                  onValueChange={setTranscodeFrom}
+                  ariaLabel={t("admin.ops.transcodeFrom")}
+                  placeholder={t("admin.ops.transcodeFrom")}
+                  className="w-40"
+                  triggerClassName="h-8"
+                />
                 <span className="text-xs text-muted-foreground">–</span>
-                <input type="date" value={transcodeTo} min={transcodeFrom || undefined} onChange={(event) => setTranscodeTo(event.target.value)} className={dateInputClass} aria-label={t("admin.ops.transcodeTo")} title={t("admin.ops.transcodeTo")} />
+                <DateTimePicker
+                  mode="date"
+                  value={transcodeTo}
+                  min={transcodeFrom || undefined}
+                  onValueChange={setTranscodeTo}
+                  ariaLabel={t("admin.ops.transcodeTo")}
+                  placeholder={t("admin.ops.transcodeTo")}
+                  className="w-40"
+                  triggerClassName="h-8"
+                />
               </div>
               <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="tabular-nums" title={t("admin.ops.transcodeRecentHint", { count: transcodeJobs.length })}>
@@ -316,13 +336,20 @@ export function AdminOperationsPanel({
         </div>
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_160px]">
           <input value={logQuery} onChange={(event) => setLogQuery(event.target.value)} placeholder={t("admin.ops.searchLogs")} className="h-9 rounded-md border border-input bg-transparent px-3 text-sm focus-ring" />
-          <select value={logStatus} onChange={(event) => setLogStatus(event.target.value)} className="h-9 rounded-md border border-input bg-background px-3 text-sm">
-            <option value="all">{t("admin.ops.allLogStatuses")}</option>
-            <option value="success">{t("admin.logs.statuses.success")}</option>
-            <option value="error">{t("admin.logs.statuses.error")}</option>
-            <option value="queued">{t("admin.logs.statuses.queued")}</option>
-            <option value="running">{t("admin.logs.statuses.running")}</option>
-          </select>
+          <SelectMenu
+            ariaLabel={t("admin.ops.allLogStatuses")}
+            value={logStatus}
+            onValueChange={setLogStatus}
+            align="end"
+            fullWidth
+            options={[
+              { value: "all", label: t("admin.ops.allLogStatuses") },
+              { value: "success", label: t("admin.logs.statuses.success") },
+              { value: "error", label: t("admin.logs.statuses.error") },
+              { value: "queued", label: t("admin.logs.statuses.queued") },
+              { value: "running", label: t("admin.logs.statuses.running") },
+            ]}
+          />
         </div>
         <div className="max-h-72 overflow-auto rounded-lg border border-border">
           {filteredLogs.map((log) => (

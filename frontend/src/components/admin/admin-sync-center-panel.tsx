@@ -129,6 +129,17 @@ export function AdminSyncCenterPanel({
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3 text-xs">
+        <div className="space-y-0.5">
+          <div className="font-medium text-foreground">{t("admin.syncCenter.unifiedNoticeTitle")}</div>
+          <p className="text-muted-foreground">{t("admin.syncCenter.unifiedNoticeBody")}</p>
+        </div>
+        <Link href="/upload?source=platforms">
+          <Button size="sm" variant="outline">
+            {t("admin.syncCenter.openUnifiedUpload")}
+          </Button>
+        </Link>
+      </div>
       <SyncCard icon={Link2} title={t("admin.syncCenter.title")} description={t("admin.syncCenter.description")}>
         <textarea
           className="flex min-h-[140px] w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-5 focus-ring"

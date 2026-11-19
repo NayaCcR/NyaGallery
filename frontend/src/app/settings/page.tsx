@@ -45,7 +45,7 @@ export default function SettingsPage() {
   }
 
   const entries = addresses ? (["metadata", "preview", "thumb", "original", "short_link_create"] as const) : [];
-  return <main className="mx-auto max-w-3xl space-y-6 p-6">
+  return <main className="mx-auto max-w-2xl space-y-6 p-6">
     <section className="space-y-4 rounded-lg border border-border bg-card p-6 shadow-sm">
       <h2 className="text-base font-semibold">{t("pages.settings.groupInvites")}</h2>
       {invitations.length === 0 ? <p className="text-sm text-muted-foreground">{t("pages.settings.noGroupInvites")}</p> : <div className="divide-y divide-border">{invitations.map((invite) => <div key={invite.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><span className="text-sm">{invite.group_name}</span><div className="flex gap-2"><Button variant="outline" onClick={() => void respondToInvitation(invite.id, "decline")}>{t("pages.settings.declineInvite")}</Button><Button onClick={() => void respondToInvitation(invite.id, "accept")}>{t("pages.settings.acceptInvite")}</Button></div></div>)}</div>}

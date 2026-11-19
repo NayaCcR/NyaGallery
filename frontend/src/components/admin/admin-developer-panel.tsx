@@ -5,6 +5,7 @@ import { AlertTriangle, KeyRound, Plus, Save, Server, Settings2, ShieldCheck, Tr
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { NumberField, ToggleField } from "@/components/admin/admin-fields";
 import { useI18n } from "@/components/providers/locale-provider";
 import type { BackendConfig, DeveloperConfigResponse, DeveloperConsoleResponse, UserSummary } from "@/lib/types";
@@ -166,6 +167,43 @@ export function AdminDeveloperPanel({
               <TextField label="repository" value={configDraft.site.repository} onChange={(value) => patch("site", { repository: value })} />
               <TextField label="icp_beian" value={configDraft.site.icp_beian} onChange={(value) => patch("site", { icp_beian: value })} />
               <TextField label="private_asset_image" value={configDraft.site.private_asset_image} onChange={(value) => patch("site", { private_asset_image: value })} />
+              <SelectField
+                label={t("admin.developer.gravatarSource")}
+                value={configDraft.site.gravatar_source === "custom" ? "custom" : "official"}
+                options={[
+                  { value: "official", label: t("admin.developer.gravatarOfficial") },
+                  { value: "custom", label: t("admin.developer.gravatarCustom") },
+                ]}
+                onChange={(value) => patch("site", { gravatar_source: value })}
+              />
+              {configDraft.site.gravatar_source === "custom" && (
+                <div className="space-y-1.5 md:col-span-2">
+                  <Label>{t("admin.developer.gravatarCustomUrl")}</Label>
+                  <Input
+                    type="url"
+                    value={configDraft.site.gravatar_custom_url ?? ""}
+                    placeholder="https://cravatar.cn/avatar"
+                    onChange={(event) => patch("site", { gravatar_custom_url: event.target.value })}
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
+                    <span>{t("admin.developer.gravatarPresets")}</span>
+                    {[
+                      { label: "Cravatar", url: "https://cravatar.cn/avatar" },
+                      { label: "Loli", url: "https://gravatar.loli.net/avatar" },
+                      { label: "WeAvatar", url: "https://weavatar.com/avatar" },
+                    ].map((preset) => (
+                      <button
+                        key={preset.url}
+                        type="button"
+                        onClick={() => patch("site", { gravatar_custom_url: preset.url })}
+                        className="rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] text-foreground transition-colors hover:border-primary/45 hover:bg-primary/10"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </ConfigGroup>
 
             <ConfigGroup title={t("admin.developer.configGroups.pixiv")}>
@@ -355,18 +393,20 @@ export function AdminDeveloperPanel({
               <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
                 <div className="space-y-1.5">
                   <Label>{t("auth.username")}</Label>
-                  <select
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-ring"
+                  <SelectMenu
+                    ariaLabel={t("admin.developer.selectUser")}
                     value={passwordDraft.username}
-                    onChange={(event) => onPasswordDraftChange((draft) => ({ ...draft, username: event.target.value }))}
-                  >
-                    <option value="">{t("admin.developer.selectUser")}</option>
-                    {users.map((user) => (
-                      <option key={user.id} value={user.username}>
-                        {user.username} ({user.role})
-                      </option>
-                    ))}
-                  </select>
+                    align="start"
+                    fullWidth
+                    onValueChange={(next) => onPasswordDraftChange((draft) => ({ ...draft, username: next }))}
+                    options={[
+                      { value: "", label: t("admin.developer.selectUser") },
+                      ...users.map((user) => ({
+                        value: user.username,
+                        label: `${user.username} (${user.role})`,
+                      })),
+                    ]}
+                  />
                 </div>
                 <TextField
                   type="password"
@@ -434,17 +474,14 @@ function SelectField({
   return (
     <div className="space-y-1.5">
       <Label>{label}</Label>
-      <select
-        className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-ring"
+      <SelectMenu
+        ariaLabel={label}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {options.map((option) => (
-          <option key={`${option.value}:${option.label}`} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        align="start"
+        fullWidth
+        onValueChange={onChange}
+        options={options}
+      />
     </div>
   );
 }

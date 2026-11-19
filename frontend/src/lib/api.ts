@@ -1,4 +1,6 @@
-import type { ApiTokenSummary,
+import type {
+  ApiTokenSummary,
+  AvatarMode,
   AccessLogResponse,
   AssetSiblingResponse,
   ApiTokenListResponse,
@@ -17,6 +19,7 @@ import type { ApiTokenSummary,
   IssueTokenResponse,
   LoginResponse,
   MeResponse,
+  UserProfileResponse,
   MisskeyConfigResponse,
   MisskeySyncOptions,
   MisskeySyncResponse,
@@ -228,6 +231,33 @@ export const NyaApi = {
       body: { old_password: oldPassword, new_password: newPassword },
     }),
 
+  updateMyProfile: (payload: {
+    nickname?: string;
+    email?: string;
+    avatar_mode?: AvatarMode;
+    gravatar_email?: string;
+    avatar_custom_url?: string;
+    clear_uploaded_avatar?: boolean;
+  }) =>
+    api<UserProfileResponse>("/api/me/profile", {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  uploadMyAvatar: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return api<UserProfileResponse>("/api/me/avatar", {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  deleteMyAvatar: () =>
+    api<UserProfileResponse>("/api/me/avatar", {
+      method: "DELETE",
+    }),
+
   parseSearchQuery: (q: string) => api<{ query: string; after: string | null; before: string | null; terms: string[]; excluded_terms: string[] }>(`/api/search/parse?q=${encodeURIComponent(q)}`),
   search: (params: { q?: string; limit?: number; offset?: number; sort?: SearchSort; order?: SearchOrder }) => {
     const search = new URLSearchParams();
@@ -254,7 +284,15 @@ export const NyaApi = {
   entityTimeline: (id: number, params: { limit?: number; offset?: number } = {}) => api<EntityTimelineResponse>(`/api/entities/${id}/timeline?limit=${params.limit ?? 40}&offset=${params.offset ?? 0}`),
 
   posts: (
-    params: { limit?: number; offset?: number; source?: string; q?: string; sort?: PostSort; order?: SearchOrder } = {}
+    params: {
+      limit?: number;
+      offset?: number;
+      source?: string;
+      q?: string;
+      sort?: PostSort;
+      order?: SearchOrder;
+      include_sensitive?: boolean;
+    } = {}
   ) => {
     const search = new URLSearchParams();
     search.set("limit", String(params.limit ?? 20));
@@ -263,6 +301,7 @@ export const NyaApi = {
     if (params.q) search.set("q", params.q);
     if (params.sort) search.set("sort", params.sort);
     if (params.order) search.set("order", params.order);
+    if (params.include_sensitive) search.set("include_sensitive", "true");
     return api<PostListResponse>(`/api/posts?${search.toString()}`);
   },
 
@@ -277,6 +316,28 @@ export const NyaApi = {
   plugins: () => api<PluginsResponse>("/api/plugins"),
   setPluginEnabled: (name: string, enabled: boolean) =>
     api<{ item: PluginItem | null; disabled_sections: string[] }>(`/api/plugins/${encodeURIComponent(name)}`, { method: "PUT", body: { enabled } }),
+  scanPlugins: () =>
+    api<{ discovered: string[]; failed: string[]; items: PluginItem[]; disabled_sections: string[] }>("/api/plugins/scan", { method: "POST" }),
+  reloadPlugin: (name: string) =>
+    api<{ item: PluginItem | null; items: PluginItem[]; disabled_sections: string[] }>(`/api/plugins/${encodeURIComponent(name)}/reload`, { method: "POST" }),
+  unloadPlugin: (name: string, deleteFiles = false) =>
+    api<{ name: string; deleted_files: boolean; items: PluginItem[]; disabled_sections: string[] }>(
+      `/api/plugins/${encodeURIComponent(name)}${deleteFiles ? "?delete_files=true" : ""}`,
+      { method: "DELETE" }
+    ),
+  installPluginFile: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return api<{ code?: string; detail?: string }>("/api/plugins/install/file", {
+      method: "POST",
+      body: form,
+    });
+  },
+  installPluginUrl: (url: string) =>
+    api<{ code?: string; detail?: string }>("/api/plugins/install/url", {
+      method: "POST",
+      body: { url },
+    }),
   timelineViews: () => api<{ items: TimelineView[] }>("/api/me/timeline-views"),
   saveTimelineView: ({ name, ...view }: TimelineView) =>
     api<TimelineView>(`/api/me/timeline-views/${encodeURIComponent(name)}`, { method: "PUT", body: view }),

@@ -2,14 +2,34 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Copy, Download, ExternalLink, Tags as TagsIcon, Trash2, AlertTriangle, Code2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  ExternalLink,
+  Link2,
+  Maximize2,
+  Share2,
+  SlidersHorizontal,
+  Tags as TagsIcon,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useAsset, useAssetSiblings, useSiteConfig } from "@/lib/hooks";
 import { ApiError, downloadOriginalAsset, fileUrl, NyaApi, readToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
+import { DateTimePicker } from "@/components/ui/date-time-picker";
+import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { ImageLightbox } from "@/components/gallery/image-lightbox";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useToast } from "@/components/providers/toast-provider";
 import { cn, formatDateTime, isAnimatedGifMedia, isHiddenTag, isVideoMedia, sourceTagLabel, sourceTagQuery, sourceTagSecondaryLabel, tagCategory, tagLabel } from "@/lib/utils";
@@ -17,6 +37,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Asset } from "@/lib/types";
 import { useI18n } from "@/components/providers/locale-provider";
 import { useContentPreferences } from "@/components/providers/content-preferences-provider";
+import { ThemeSlot } from "@/lib/theme-slots";
 
 export default function AssetDetailPage() {
   const params = useParams<{ key: string }>();
@@ -54,6 +75,7 @@ export default function AssetDetailPage() {
   const [shortExpiresAt, setShortExpiresAt] = useState("");
   const [creatingShortLink, setCreatingShortLink] = useState(false);
   const [activeAssetKey, setActiveAssetKey] = useState(assetKey);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   const canDeleteRequest = me?.permissions.includes("delete_request") ?? false;
   const canDelete = me?.permissions.includes("delete") ?? false;
@@ -359,6 +381,10 @@ export default function AssetDetailPage() {
 
   const artistUrl = artistHomeUrl(asset);
   const artworkUrl = artworkHomeUrl(asset);
+  const activeShareCount =
+    shareLinks.filter((link) => !link.revoked_at).length +
+    shortLinks.filter((link) => !link.revoked_at).length +
+    assetGroupBindings.length;
 
   return (
     <div className="container grid gap-6 py-6 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -367,14 +393,20 @@ export default function AssetDetailPage() {
           <Button variant="ghost" size="sm" onClick={() => router.back()}>
             <ArrowLeft className="h-4 w-4" /> {t("common.back")}
           </Button>
-          <div className="flex items-center gap-1 rounded-md border border-border p-1">
-            <Button variant={fitMode === "fill" ? "secondary" : "ghost"} size="sm" aria-pressed={fitMode === "fill"} onClick={() => setFitMode("fill")}>{t("common.fill")}</Button>
-            <Button variant={fitMode === "fit" ? "secondary" : "ghost"} size="sm" aria-pressed={fitMode === "fit"} onClick={() => setFitMode("fit")}>{t("common.fit")}</Button>
-          </div>
+          <SegmentedControl
+            ariaLabel={t("common.fit")}
+            size="sm"
+            value={fitMode}
+            onValueChange={setFitMode}
+            options={[
+              { value: "fill", label: t("common.fill") },
+              { value: "fit", label: t("common.fit") },
+            ]}
+          />
         </div>
         <div className="space-y-4">
           {hasMultiplePages && (
-            <div className="rounded-lg border border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+            <div className="rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
               {t("pages.asset.multiPageHint", { count: pages.length })}
             </div>
           )}
@@ -386,12 +418,13 @@ export default function AssetDetailPage() {
               current={page.asset_key === activeAsset?.asset_key}
               privateAsset={page.private_resource === true || (visibilityByAsset[page.asset_key] === "private" && page.uploader_user_id !== me?.user_id)}
               privateAssetImage={siteConfig?.private_asset_image || "/jelly.jpg"}
+              onZoom={() => setLightboxIndex(index)}
             />
           ))}
         </div>
       </div>
 
-      <aside className="space-y-5 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
+      <aside className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
         <div>
           <h1 className="text-xl font-semibold leading-tight">
             {asset.title || asset.asset_key}
@@ -445,16 +478,16 @@ export default function AssetDetailPage() {
         </div>
 
         {hasMultiplePages && (
-          <section className="space-y-2 rounded-lg border border-border bg-muted/25 p-3">
+          <section className="space-y-2 rounded-xl border border-border/80 bg-card/75 p-3">
             <h2 className="text-sm font-medium">{t("pages.asset.pageDirectory")}</h2>
-            <div className="grid max-h-72 grid-cols-4 gap-1 overflow-auto pr-1">
+            <div className="grid max-h-60 grid-cols-5 gap-1.5 overflow-auto pr-1">
               {pages.map((page, index) => (
                 <a
                   key={page.asset_key}
                   href={`#${encodeURIComponent(page.asset_key)}`}
                   className={cn(
-                    "rounded-md border border-border bg-background px-2 py-1 text-center text-xs hover:bg-accent",
-                    page.asset_key === activeAsset?.asset_key && "border-primary/50 bg-primary/10 text-primary"
+                    "rounded-lg border border-border bg-background px-2 py-1 text-center text-xs transition-all duration-150 hover:border-primary/40 hover:bg-accent active:scale-95",
+                    page.asset_key === activeAsset?.asset_key && "border-primary/60 bg-primary/10 font-medium text-primary shadow-sm"
                   )}
                   title={page.original_filename || page.asset_key}
                   onClick={() => setActiveAssetKey(page.asset_key)}
@@ -477,29 +510,18 @@ export default function AssetDetailPage() {
                 size="sm"
                 onClick={() => void toggleVisibility()}
                 disabled={visibilityBusy}
-                className={visibility === "public" ? "border-sky-400 bg-sky-400 text-white hover:bg-sky-500" : "border-border bg-muted/50 text-muted-foreground opacity-60 hover:bg-muted"}
+                className={visibility === "public" ? "border-sky-400 bg-sky-400 text-white hover:bg-sky-500" : "border-border bg-muted/50 text-muted-foreground opacity-75 hover:bg-muted hover:opacity-100"}
                 variant="outline"
               >
                 {visibilityBusy ? <Spinner className="h-4 w-4" /> : null}
                 {visibility === "public" ? t("pages.asset.visibilityPublic") : t("pages.asset.visibilityPrivate")}
               </Button>
-              {hasMultiplePages && <Button size="sm" variant="outline" onClick={() => void toggleAllPagesVisibility()} disabled={visibilityBusy}>{t("pages.asset.visibilityAllPages")}</Button>}
+              {hasMultiplePages && (
+                <Button size="sm" variant="outline" onClick={() => void toggleAllPagesVisibility()} disabled={visibilityBusy}>
+                  {t("pages.asset.visibilityAllPages")}
+                </Button>
+              )}
             </>
-          )}
-          {canTranscode && (
-            <div className="flex flex-wrap items-center gap-2">
-              <input type="password" autoComplete="new-password" minLength={8} value={sharePassword} onChange={(event) => setSharePassword(event.target.value)} placeholder={t("pages.asset.sharePasswordPlaceholder")} className="h-9 w-44 rounded-md border border-input bg-background px-3 text-sm" />
-              <input type="datetime-local" value={shareExpiresAt} onChange={(event) => setShareExpiresAt(event.target.value)} aria-label={t("pages.asset.shareExpiryInput")} className="h-9 rounded-md border border-input bg-background px-3 text-sm" />
-              <Button variant="outline" size="sm" onClick={createPublicShareLink} disabled={sharing}>
-                {sharing ? <Spinner className="h-4 w-4" /> : <ExternalLink className="h-4 w-4" />} {t("pages.asset.share")}
-              </Button>
-            </div>
-          )}
-          {canTranscode && (
-            <div className="flex items-center gap-2"><select value={targetFormat} onChange={(event) => setTargetFormat(event.target.value as "auto" | "avif" | "webp")} className="h-9 rounded-md border border-input bg-background px-2 text-sm" aria-label={t("pages.asset.transcodeFormat")}><option value="auto">{t("pages.asset.transcodeAuto")}</option><option value="avif" disabled={Boolean(asset.is_animated)}>{t("pages.asset.transcodeAvif")}</option><option value="webp">{t("pages.asset.transcodeWebp")}</option></select><Button variant="outline" size="sm" onClick={startTranscode} disabled={transcoding}>
-              {transcoding ? <Spinner className="h-4 w-4" /> : <Code2 className="h-4 w-4" />}
-              {t("pages.asset.retranscode")}
-            </Button></div>
           )}
           {asset.original_url && (
             <Button asChild variant="outline" size="sm">
@@ -538,40 +560,16 @@ export default function AssetDetailPage() {
             </Button>
           )}
         </div>
-        {canTranscode && shareGroups.length > 0 && (
-          <section className="space-y-2 rounded-lg border border-border bg-muted/25 p-3">
-            <h2 className="text-sm font-medium">{t("pages.asset.shareGroupsTitle")}</h2>
-            <div className="flex flex-wrap gap-2"><select value={selectedShareGroup} onChange={(event) => setSelectedShareGroup(event.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm"><option value="">{t("pages.asset.selectShareGroup")}</option>{shareGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select><select value={shareGroupPermission} onChange={(event) => setShareGroupPermission(event.target.value as "view" | "edit" | "upload")} className="h-9 rounded-md border border-input bg-background px-2 text-sm"><option value="view">{t("pages.asset.shareView")}</option><option value="edit">{t("pages.asset.shareEdit")}</option><option value="upload">{t("pages.asset.shareUpload")}</option></select><Button variant="outline" size="sm" disabled={!selectedShareGroup} onClick={() => void bindSelectedShareGroup()}>{t("pages.asset.bindShareGroup")}</Button></div>
-            {assetGroupBindings.length > 0 && <div className="divide-y divide-border rounded-md border border-border">{assetGroupBindings.map((binding) => <div key={`${binding.group_id}-${binding.permission}`} className="flex items-center justify-between gap-2 p-2 text-xs"><span>{binding.group_name} · {binding.permission}</span><Button variant="ghost" size="sm" onClick={() => void unbindShareGroup(binding.group_id)}>{t("pages.asset.unbindShareGroup")}</Button></div>)}</div>}
-          </section>
-        )}
-        {shareLink && <div className="rounded-md border border-border bg-muted p-3 text-xs"><span className="mr-2 text-muted-foreground">{t("pages.asset.shareCreated")}</span><code className="break-all">{shareLink}</code></div>}
-        {canTranscode && shareLinks.length > 0 && (
-          <section className="space-y-2 rounded-lg border border-border bg-muted/25 p-3">
-            <h2 className="text-sm font-medium">{t("pages.asset.shareLinksTitle")}</h2>
-            <div className="divide-y divide-border rounded-md border border-border">
-              {shareLinks.map((link) => {
-                const expired = link.expires_at ? new Date(link.expires_at).getTime() <= Date.now() : false;
-                const revoked = Boolean(link.revoked_at);
-                return <div key={link.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
-                  <div className="min-w-0"><code>{link.token_prefix}…</code><span className="ml-2 text-muted-foreground">{link.is_public ? t("pages.asset.sharePublic") : t("pages.asset.sharePrivate")} · {t("pages.asset.shareAccessCount", { count: link.access_count })}</span><div className="mt-1 text-muted-foreground">{link.expires_at ? t("pages.asset.shareExpires", { time: formatDateTime(link.expires_at, locale) }) : t("pages.asset.shareNoExpiry")}</div></div>
-                  {revoked || expired ? <Badge variant="outline">{t(revoked ? "pages.asset.shareRevokedStatus" : "pages.asset.shareExpiredStatus")}</Badge> : <Button variant="outline" size="sm" onClick={() => void revokeShareLink(link.id)}>{t("pages.asset.revokeShare")}</Button>}
-                </div>;
-              })}
-            </div>
-          </section>
-        )}
 
-        {canTranscode && (
-          <section className="space-y-2 rounded-lg border border-border bg-muted/25 p-3">
-            <h2 className="text-sm font-medium">{t("pages.asset.shortLinksTitle")}</h2>
-            <div className="grid gap-2 sm:grid-cols-[1fr_220px_auto]"><input value={shortSlug} onChange={(event) => setShortSlug(event.target.value)} placeholder={t("pages.asset.shortSlugPlaceholder")} className="h-9 rounded-md border border-input bg-background px-3 text-sm" /><input type="datetime-local" value={shortExpiresAt} onChange={(event) => setShortExpiresAt(event.target.value)} aria-label={t("pages.asset.shortExpiresAt")} className="h-9 rounded-md border border-input bg-background px-3 text-sm" /><Button variant="outline" size="sm" onClick={() => void createShortLink()} disabled={creatingShortLink}>{t("pages.asset.createShortLink")}</Button></div>
-            {shortLinks.length > 0 && <div className="divide-y divide-border rounded-md border border-border">{shortLinks.map((link) => { const expired = link.expires_at ? new Date(link.expires_at).getTime() <= Date.now() : false; const revoked = Boolean(link.revoked_at); return <div key={link.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-xs"><div><code>/s/{link.slug}</code><div className="mt-1 text-muted-foreground">{link.expires_at ? formatDateTime(link.expires_at, locale) : t("pages.asset.shareNoExpiry")}</div></div>{revoked || expired ? <Badge variant="outline">{t(revoked ? "pages.asset.shareRevokedStatus" : "pages.asset.shareExpiredStatus")}</Badge> : <Button variant="outline" size="sm" onClick={() => void revokeShortLink(link.id)}>{t("pages.asset.revokeShare")}</Button>}</div>; })}</div>}
-          </section>
+        {shareLink && (
+          <div className="animate-slide-down rounded-xl border border-primary/35 bg-primary/5 p-3 text-xs">
+            <span className="mr-2 font-medium text-primary">{t("pages.asset.shareCreated")}</span>
+            <code className="break-all text-foreground">{shareLink}</code>
+          </div>
         )}
 
         {asset.description && (
-          <section className="space-y-2 rounded-lg border border-border bg-muted/25 p-3">
+          <section className="space-y-2 rounded-xl border border-border/80 bg-card/75 p-3">
             <h2 className="text-sm font-medium">{t("pages.asset.description")}</h2>
             <p className="whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">
               {asset.description}
@@ -590,13 +588,16 @@ export default function AssetDetailPage() {
           </div>
 
           {editing ? (
-            <div className="space-y-2">
+            <div className="animate-fade-in space-y-2">
               <textarea
                 value={draftTags}
                 onChange={(e) => setDraftTags(e.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setEditing(false);
+                }}
                 rows={4}
                 placeholder="character:misaka_mikoto series:toaru rating:safe"
-                className="w-full rounded-md border border-input bg-transparent p-2 font-mono text-xs focus-ring"
+                className="w-full rounded-lg border border-input bg-background/80 p-2 font-mono text-xs focus-ring"
               />
               <p className="text-[11px] text-muted-foreground">
                 {t("pages.asset.editTagsHint")}
@@ -624,7 +625,7 @@ export default function AssetDetailPage() {
                 <Link
                   key={tag}
                   href={`/?q=${encodeURIComponent(tag)}`}
-                  className="rounded-full"
+                  className="rounded-full transition-transform duration-150 hover:-translate-y-px active:scale-95"
                 >
                   <Badge variant={tagCategory(tag) as never} className="cursor-pointer">
                     <span className="opacity-60">{tagCategory(tag)}:</span>{" "}
@@ -649,7 +650,7 @@ export default function AssetDetailPage() {
                     key={tag.name}
                     href={`/?q=${encodeURIComponent(query)}`}
                     title={query}
-                    className="rounded-full border border-dashed border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] text-cyan-600 transition-colors hover:border-cyan-500/60 hover:bg-cyan-500/15 dark:text-cyan-400"
+                    className="rounded-full border border-dashed border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] text-cyan-600 transition-all duration-150 hover:-translate-y-px hover:border-cyan-500/60 hover:bg-cyan-500/15 active:scale-95 dark:text-cyan-400"
                   >
                     {label}
                     {secondary && <span className="ml-1 opacity-70">/ {secondary}</span>}
@@ -660,30 +661,246 @@ export default function AssetDetailPage() {
           </section>
         )}
 
-        <ApiLinksSection
-          asset={activeAsset ?? asset}
-          pageLabel={hasMultiplePages ? `P${activePageIndex + 1} / ${pages.length}` : undefined}
-        />
+        {canTranscode && (
+          <Collapsible
+            title={t("pages.asset.shareTools")}
+            icon={<Share2 className="h-4 w-4" />}
+            badge={
+              activeShareCount > 0 ? (
+                <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                  {activeShareCount}
+                </span>
+              ) : undefined
+            }
+            contentClassName="space-y-4"
+          >
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">{t("pages.asset.shareLinksTitle")}</div>
+              <div className="grid gap-2">
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={sharePassword}
+                  onChange={(event) => setSharePassword(event.target.value)}
+                  placeholder={t("pages.asset.sharePasswordPlaceholder")}
+                  className="h-8 text-xs"
+                />
+                <div className="flex items-center gap-2">
+                  <DateTimePicker
+                    mode="datetime"
+                    value={shareExpiresAt}
+                    onValueChange={setShareExpiresAt}
+                    ariaLabel={t("pages.asset.shareExpiryInput")}
+                    placeholder={t("pages.asset.shareExpiryInput")}
+                    align="end"
+                    className="min-w-0 flex-1"
+                    triggerClassName="h-8"
+                  />
+                  <Button variant="outline" size="sm" onClick={createPublicShareLink} disabled={sharing}>
+                    {sharing ? <Spinner className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />}
+                    {t("pages.asset.share")}
+                  </Button>
+                </div>
+              </div>
+              {shareLinks.length > 0 && (
+                <div className="divide-y divide-border rounded-lg border border-border">
+                  {shareLinks.map((link) => {
+                    const expired = link.expires_at ? new Date(link.expires_at).getTime() <= Date.now() : false;
+                    const revoked = Boolean(link.revoked_at);
+                    return (
+                      <div key={link.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
+                        <div className="min-w-0">
+                          <code>{link.token_prefix}…</code>
+                          <span className="ml-2 text-muted-foreground">
+                            {link.is_public ? t("pages.asset.sharePublic") : t("pages.asset.sharePrivate")} ·{" "}
+                            {t("pages.asset.shareAccessCount", { count: link.access_count })}
+                          </span>
+                          <div className="mt-0.5 text-[11px] text-muted-foreground">
+                            {link.expires_at ? t("pages.asset.shareExpires", { time: formatDateTime(link.expires_at, locale) }) : t("pages.asset.shareNoExpiry")}
+                          </div>
+                        </div>
+                        {revoked || expired ? (
+                          <Badge variant="outline">{t(revoked ? "pages.asset.shareRevokedStatus" : "pages.asset.shareExpiredStatus")}</Badge>
+                        ) : (
+                          <Button variant="outline" size="sm" onClick={() => void revokeShareLink(link.id)}>
+                            {t("pages.asset.revokeShare")}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
-        <section className="space-y-1 text-xs text-muted-foreground">
-          <div>
-            asset_key:{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-[11px] text-foreground">
-              {activeAsset?.asset_key ?? asset.asset_key}
-            </code>
-          </div>
-          <div className="break-all">
-            sha256:{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-[11px] text-foreground">
-              {activeAsset?.source_file_sha256 ?? asset.source_file_sha256}
-            </code>
-          </div>
-        </section>
+            <div className="space-y-2 border-t border-border/70 pt-3">
+              <div className="text-xs font-medium text-muted-foreground">{t("pages.asset.shortLinksTitle")}</div>
+              <div className="grid gap-2">
+                <input
+                  value={shortSlug}
+                  onChange={(event) => setShortSlug(event.target.value)}
+                  placeholder={t("pages.asset.shortSlugPlaceholder")}
+                  className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs focus-ring"
+                />
+                <div className="flex items-center gap-2">
+                  <DateTimePicker
+                    mode="datetime"
+                    value={shortExpiresAt}
+                    onValueChange={setShortExpiresAt}
+                    ariaLabel={t("pages.asset.shortExpiresAt")}
+                    placeholder={t("pages.asset.shortExpiresAt")}
+                    align="end"
+                    className="min-w-0 flex-1"
+                    triggerClassName="h-8"
+                  />
+                  <Button variant="outline" size="sm" onClick={() => void createShortLink()} disabled={creatingShortLink}>
+                    {t("pages.asset.createShortLink")}
+                  </Button>
+                </div>
+              </div>
+              {shortLinks.length > 0 && (
+                <div className="divide-y divide-border rounded-lg border border-border">
+                  {shortLinks.map((link) => {
+                    const expired = link.expires_at ? new Date(link.expires_at).getTime() <= Date.now() : false;
+                    const revoked = Boolean(link.revoked_at);
+                    return (
+                      <div key={link.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-xs">
+                        <div>
+                          <code>/s/{link.slug}</code>
+                          <div className="mt-0.5 text-[11px] text-muted-foreground">
+                            {link.expires_at ? formatDateTime(link.expires_at, locale) : t("pages.asset.shareNoExpiry")}
+                          </div>
+                        </div>
+                        {revoked || expired ? (
+                          <Badge variant="outline">{t(revoked ? "pages.asset.shareRevokedStatus" : "pages.asset.shareExpiredStatus")}</Badge>
+                        ) : (
+                          <Button variant="outline" size="sm" onClick={() => void revokeShortLink(link.id)}>
+                            {t("pages.asset.revokeShare")}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {shareGroups.length > 0 && (
+              <div className="space-y-2 border-t border-border/70 pt-3">
+                <div className="text-xs font-medium text-muted-foreground">{t("pages.asset.shareGroupsTitle")}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SelectMenu
+                    ariaLabel={t("pages.asset.selectShareGroup")}
+                    value={selectedShareGroup}
+                    onValueChange={setSelectedShareGroup}
+                    size="sm"
+                    align="start"
+                    fullWidth
+                    className="min-w-[10rem] flex-1"
+                    options={[
+                      { value: "", label: t("pages.asset.selectShareGroup") },
+                      ...shareGroups.map((group) => ({ value: String(group.id), label: group.name })),
+                    ]}
+                  />
+                  <SelectMenu
+                    ariaLabel={t("admin.access.permission")}
+                    value={shareGroupPermission}
+                    onValueChange={(next) => setShareGroupPermission(next as "view" | "edit" | "upload")}
+                    size="sm"
+                    align="start"
+                    options={[
+                      { value: "view", label: t("pages.asset.shareView") },
+                      { value: "edit", label: t("pages.asset.shareEdit") },
+                      { value: "upload", label: t("pages.asset.shareUpload") },
+                    ]}
+                  />
+                  <Button variant="outline" size="sm" disabled={!selectedShareGroup} onClick={() => void bindSelectedShareGroup()}>
+                    {t("pages.asset.bindShareGroup")}
+                  </Button>
+                </div>
+                {assetGroupBindings.length > 0 && (
+                  <div className="divide-y divide-border rounded-lg border border-border">
+                    {assetGroupBindings.map((binding) => (
+                      <div key={`${binding.group_id}-${binding.permission}`} className="flex items-center justify-between gap-2 p-2 text-xs">
+                        <span>{binding.group_name} · {binding.permission}</span>
+                        <Button variant="ghost" size="sm" onClick={() => void unbindShareGroup(binding.group_id)}>
+                          {t("pages.asset.unbindShareGroup")}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </Collapsible>
+        )}
+
+        {canTranscode && (
+          <Collapsible
+            title={t("pages.asset.mediaTools")}
+            icon={<SlidersHorizontal className="h-4 w-4" />}
+          >
+            <div className="flex items-center gap-2">
+              <SelectMenu
+                ariaLabel={t("pages.asset.transcodeFormat")}
+                value={targetFormat}
+                onValueChange={(next) => setTargetFormat(next as "auto" | "avif" | "webp")}
+                size="sm"
+                align="start"
+                fullWidth
+                className="flex-1"
+                options={[
+                  { value: "auto", label: t("pages.asset.transcodeAuto") },
+                  { value: "avif", label: t("pages.asset.transcodeAvif"), disabled: Boolean(asset.is_animated) },
+                  { value: "webp", label: t("pages.asset.transcodeWebp") },
+                ]}
+              />
+              <Button variant="outline" size="sm" onClick={startTranscode} disabled={transcoding}>
+                {transcoding ? <Spinner className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
+                {t("pages.asset.retranscode")}
+              </Button>
+            </div>
+          </Collapsible>
+        )}
+
+        <ThemeSlot name="asset.detail.sidebar" props={{ asset: activeAsset ?? asset }} />
+
+        <Collapsible
+          title={t("pages.asset.developerTools")}
+          icon={<Link2 className="h-4 w-4" />}
+          contentClassName="space-y-4"
+        >
+          <ApiLinksSection
+            asset={activeAsset ?? asset}
+            pageLabel={hasMultiplePages ? `P${activePageIndex + 1} / ${pages.length}` : undefined}
+          />
+          <section className="space-y-1 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+            <div>
+              asset_key:{" "}
+              <code className="rounded bg-muted px-1 py-0.5 text-[11px] text-foreground">
+                {activeAsset?.asset_key ?? asset.asset_key}
+              </code>
+            </div>
+            <div className="break-all">
+              sha256:{" "}
+              <code className="rounded bg-muted px-1 py-0.5 text-[11px] text-foreground">
+                {activeAsset?.source_file_sha256 ?? asset.source_file_sha256}
+              </code>
+            </div>
+          </section>
+        </Collapsible>
 
         <Button variant="ghost" size="sm" onClick={() => refetch()}>
           {t("common.refresh")}
         </Button>
       </aside>
+
+      <ImageLightbox
+        pages={pages}
+        index={lightboxIndex}
+        onIndexChange={setLightboxIndex}
+      />
     </div>
   );
 }
@@ -704,22 +921,26 @@ function AssetPageImage({
   current,
   privateAsset,
   privateAssetImage,
+  onZoom,
 }: {
   asset: Asset;
   index: number;
   current: boolean;
   privateAsset: boolean;
   privateAssetImage: string;
+  onZoom: () => void;
 }) {
   const { t } = useI18n();
   const { fitMode } = useContentPreferences();
   const [loaded, setLoaded] = useState(false);
+  const isVideo = isVideoMedia(asset.mime_type);
   const isGif = isAnimatedGifMedia(asset.source_type);
+  const canZoom = !privateAsset && !isVideo;
   return (
     <section
       id={asset.asset_key}
       className={cn(
-        "scroll-mt-20 overflow-hidden rounded-xl border bg-card",
+        "scroll-mt-20 overflow-hidden rounded-xl border bg-card transition-colors duration-200",
         current ? "border-primary/45 shadow-sm" : "border-border"
       )}
     >
@@ -729,11 +950,24 @@ function AssetPageImage({
           <span className="mx-1.5">·</span>
           <span title={asset.original_filename || asset.asset_key}>{asset.original_filename || asset.asset_key}</span>
         </div>
-        {asset.width && asset.height && (
-          <span className="shrink-0 text-muted-foreground">{asset.width}×{asset.height}</span>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {asset.width && asset.height && (
+            <span className="text-muted-foreground">{asset.width}×{asset.height}</span>
+          )}
+          {canZoom && (
+            <button
+              type="button"
+              onClick={onZoom}
+              title={t("pages.asset.zoomHint")}
+              aria-label={t("pages.asset.zoomHint")}
+              className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-ring"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
-      <div className="relative bg-muted">
+      <div className="group relative bg-muted">
         {privateAsset ? <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 bg-muted p-6 text-center"><img src={privateAssetImage} alt="" className="max-h-64 max-w-full rounded-md object-contain" /><span className="text-sm font-medium text-muted-foreground">{t("pages.asset.privateResource")}</span></div> : <>
         {!loaded && (
           <div
@@ -745,7 +979,7 @@ function AssetPageImage({
             }}
           />
         )}
-        {isVideoMedia(asset.mime_type) ? (
+        {isVideo ? (
           <video
             src={fileUrl.original(asset.asset_key)}
             controls={!isGif}
@@ -757,10 +991,10 @@ function AssetPageImage({
             onLoadedMetadata={() => setLoaded(true)}
             onError={() => setLoaded(true)}
             className={cn(
-              "h-auto w-full",
+              "h-auto w-full transition-opacity duration-300",
               fitMode === "fit" && "max-h-[calc(100dvh-8rem)] object-contain",
               isGif ? "bg-muted" : "bg-black",
-              loaded ? "block" : "absolute inset-0 opacity-0"
+              loaded ? "block opacity-100" : "absolute inset-0 opacity-0"
             )}
           >
             {t("pages.asset.videoUnsupported")}
@@ -771,10 +1005,12 @@ function AssetPageImage({
             src={fileUrl.preview(asset.asset_key)}
             alt={asset.title || asset.asset_key}
             onLoad={() => setLoaded(true)}
+            onClick={onZoom}
+            title={t("pages.asset.zoomHint")}
             className={cn(
-              "h-auto w-full bg-muted",
+              "h-auto w-full cursor-zoom-in bg-muted transition-opacity duration-300",
               fitMode === "fit" ? "max-h-[calc(100dvh-8rem)] object-contain" : "object-cover",
-              loaded ? "block" : "absolute inset-0 opacity-0"
+              loaded ? "block opacity-100" : "absolute inset-0 opacity-0"
             )}
           />
         )}
@@ -878,16 +1114,18 @@ function ApiLinksSection({
       <section className="space-y-2 rounded-lg border border-border bg-muted/30 p-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 text-xs font-medium"><Code2 className="h-3.5 w-3.5" />{t("pages.asset.apiExamples")}</h3>
-            <select
+            <SelectMenu
+              ariaLabel={t("pages.asset.apiExampleFormat")}
               value={exampleFormat}
-              onChange={(event) => setExampleFormat(event.target.value as typeof exampleFormat)}
-              className="h-7 rounded-md border border-border bg-background px-2 text-xs"
-              aria-label={t("pages.asset.apiExampleFormat")}
-            >
-              <option value="curl">curl</option>
-              <option value="fetch">fetch</option>
-              <option value="python">Python requests</option>
-            </select>
+              onValueChange={(next) => setExampleFormat(next as typeof exampleFormat)}
+              size="sm"
+              align="end"
+              options={[
+                { value: "curl", label: "curl" },
+                { value: "fetch", label: "fetch" },
+                { value: "python", label: "Python requests" },
+              ]}
+            />
           </div>
           <div className="space-y-1.5">
             {Object.entries(examples[exampleFormat] ?? {}).map(([name, value]) => (

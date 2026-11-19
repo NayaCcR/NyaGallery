@@ -42,7 +42,7 @@ const ADMIN_SECTION_ROLES: Record<AdminSection, Role[]> = {
   misskey: ["editor", "admin", "developer"],
   x: ["editor", "admin", "developer"],
   fanbox: ["editor", "admin", "developer"],
-  operations: ["viewer", "editor", "admin", "developer"],
+  operations: ["editor", "admin", "developer"],
   security: ["admin", "developer"],
   tags: ["admin", "developer"],
   maintenance: ["admin", "developer"],

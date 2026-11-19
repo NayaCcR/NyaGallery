@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { MessageSquareText } from "lucide-react";
+import { EyeOff, MessageSquareText } from "lucide-react";
+import { useContentPreferences } from "@/components/providers/content-preferences-provider";
 import { useI18n } from "@/components/providers/locale-provider";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -23,6 +24,9 @@ export function PostFeed({
   enabled?: boolean;
 }) {
   const { t } = useI18n();
+  const { ready: prefsReady, canViewSensitiveContent, showSensitive, setShowSensitive } = useContentPreferences();
+  const includeSensitive = canViewSensitiveContent && showSensitive;
+  const effectiveEnabled = enabled && prefsReady;
   const sentinelRef = useRef<HTMLDivElement>(null);
   const intersecting = useIntersection(sentinelRef, { rootMargin: "1200px 0px" });
 
@@ -34,19 +38,39 @@ export function PostFeed({
     hasNextPage,
     fetchNextPage,
     refetch,
-  } = usePosts(source, order, { q: query, enabled, sort });
+  } = usePosts(source, order, { q: query, enabled: effectiveEnabled, sort, includeSensitive });
 
   const items = useMemo(() => data?.pages.flatMap((page) => page.items) ?? [], [data]);
+  const hiddenSensitiveCount = data?.pages[0]?.hidden_sensitive_count ?? 0;
 
   useEffect(() => {
-    if (!enabled || isPending || error || isFetchingNextPage || !hasNextPage) return;
+    if (!effectiveEnabled || isPending || error || isFetchingNextPage || !hasNextPage) return;
     if (!intersecting) return;
     fetchNextPage();
-  }, [enabled, error, fetchNextPage, hasNextPage, intersecting, isFetchingNextPage, isPending]);
+  }, [effectiveEnabled, error, fetchNextPage, hasNextPage, intersecting, isFetchingNextPage, isPending]);
 
   return (
-    <div className="space-y-6">
-      {!enabled || isPending ? (
+    <div className="space-y-5">
+      {prefsReady && canViewSensitiveContent && !showSensitive && hiddenSensitiveCount > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+          role="status"
+        >
+          <EyeOff className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>{t("pages.posts.sensitiveHidden", { count: hiddenSensitiveCount })}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="ml-auto h-7 px-2.5 text-xs"
+            onClick={() => setShowSensitive(true)}
+          >
+            {t("pages.posts.showSensitiveNow")}
+          </Button>
+        </div>
+      )}
+
+      {!effectiveEnabled || isPending ? (
         <div className="space-y-4">
           {Array.from({ length: 3 }).map((_, i) => (
             <PostCardSkeleton key={i} />

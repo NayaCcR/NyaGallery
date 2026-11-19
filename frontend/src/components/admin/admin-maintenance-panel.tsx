@@ -1,10 +1,24 @@
 "use client";
 
-import type { Dispatch, SetStateAction } from "react";
-import { Cloud, FileDigit, Film, ImageIcon, Plus, RefreshCw, Save, ShieldAlert, ShieldCheck, Trash2, Wand2 } from "lucide-react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  Cloud,
+  FileDigit,
+  Film,
+  ImageIcon,
+  Plus,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Wand2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RollingNumberInput } from "@/components/ui/rolling-number-input";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { SwitchLabel } from "@/components/ui/switch-label";
 import { useI18n } from "@/components/providers/locale-provider";
 import type { BackendConfig, DeveloperConfigResponse, StorageStrategyConfig } from "@/lib/types";
@@ -39,44 +53,57 @@ export function AdminMaintenancePanel({
   onGenerateMedia,
 }: AdminMaintenancePanelProps) {
   const { t } = useI18n();
+  const strategyKeyMapRef = useRef<WeakMap<StorageStrategyConfig, number>>(new WeakMap());
+  const nextStrategyKeyRef = useRef(1);
+  const getStrategyKey = (strategy: StorageStrategyConfig): number => {
+    const existing = strategyKeyMapRef.current.get(strategy);
+    if (existing !== undefined) return existing;
+    const assigned = nextStrategyKeyRef.current++;
+    strategyKeyMapRef.current.set(strategy, assigned);
+    return assigned;
+  };
+
   const originalStorage = configDraft?.original_storage ?? { default_strategy: "local", strategies: [] };
   const strategies = originalStorage.strategies ?? [];
   const defaultOptions = ["local", ...strategies.map((strategy) => strategy.name).filter(Boolean)];
   const hasUnsavedChanges = Boolean(
-    configDraft && configResponse && JSON.stringify(configDraft) !== JSON.stringify(configResponse.config),
+    configDraft && configResponse && JSON.stringify(configDraft) !== JSON.stringify(configResponse.config)
   );
 
   function patchOriginalStorage(values: Partial<BackendConfig["original_storage"]>) {
-    onConfigDraftChange((current) => current
-      ? { ...current, original_storage: { ...ensureOriginalStorage(current), ...values } }
-      : current);
+    onConfigDraftChange((current) =>
+      current ? { ...current, original_storage: { ...ensureOriginalStorage(current), ...values } } : current
+    );
   }
 
   function patchSite(values: Partial<BackendConfig["site"]>) {
-    onConfigDraftChange((current) => current
-      ? { ...current, site: { ...current.site, ...values } }
-      : current);
+    onConfigDraftChange((current) =>
+      current ? { ...current, site: { ...current.site, ...values } } : current
+    );
   }
 
   function patchCore(values: Partial<BackendConfig["core"]>) {
-    onConfigDraftChange((current) => current
-      ? { ...current, core: { ...current.core, ...values } }
-      : current);
+    onConfigDraftChange((current) =>
+      current ? { ...current, core: { ...current.core, ...values } } : current
+    );
   }
 
   function patchMedia(values: Partial<BackendConfig["media"]>) {
-    onConfigDraftChange((current) => current
-      ? { ...current, media: { ...current.media, ...values } }
-      : current);
+    onConfigDraftChange((current) =>
+      current ? { ...current, media: { ...current.media, ...values } } : current
+    );
   }
 
   function updateStrategy(index: number, values: Partial<StorageStrategyConfig>) {
     onConfigDraftChange((current) => {
       if (!current) return current;
       const storage = ensureOriginalStorage(current);
-      const next = storage.strategies.map((strategy, itemIndex) => (
-        itemIndex === index ? { ...strategy, ...values } : strategy
-      ));
+      const next = storage.strategies.map((strategy, itemIndex) => {
+        if (itemIndex !== index) return strategy;
+        const updated = { ...strategy, ...values };
+        strategyKeyMapRef.current.set(updated, getStrategyKey(strategy));
+        return updated;
+      });
       return { ...current, original_storage: { ...storage, strategies: next } };
     });
   }
@@ -90,15 +117,14 @@ export function AdminMaintenancePanel({
     });
   }
 
-  function removeStrategy(index: number) {
+  function removeStrategy(targetKey: number) {
     onConfigDraftChange((current) => {
       if (!current) return current;
       const storage = ensureOriginalStorage(current);
-      const removed = storage.strategies[index];
-      const next = storage.strategies.filter((_, itemIndex) => itemIndex !== index);
-      const defaultStrategy = storage.default_strategy === removed?.name
-        ? "local"
-        : storage.default_strategy;
+      const removed = storage.strategies.find((item) => getStrategyKey(item) === targetKey);
+      const next = storage.strategies.filter((item) => getStrategyKey(item) !== targetKey);
+      const defaultStrategy =
+        storage.default_strategy === removed?.name ? "local" : storage.default_strategy;
       return { ...current, original_storage: { default_strategy: defaultStrategy, strategies: next } };
     });
   }
@@ -132,7 +158,9 @@ export function AdminMaintenancePanel({
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
               {isDeveloper
-                ? configResponse ? `${configResponse.path}${configResponse.exists ? "" : t("admin.maintenance.willCreateSuffix")}` : t("admin.maintenance.cloudDescription")
+                ? configResponse
+                  ? `${configResponse.path}${configResponse.exists ? "" : t("admin.maintenance.willCreateSuffix")}`
+                  : t("admin.maintenance.cloudDescription")
                 : t("admin.maintenance.developerOnly")}
             </p>
           </div>
@@ -169,7 +197,7 @@ export function AdminMaintenancePanel({
               </span>
             </div>
 
-            <div className="space-y-3 rounded-md border border-border p-4">
+            <div className="space-y-3 rounded-xl border border-border p-4">
               <div>
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <ImageIcon className="h-4 w-4" /> {t("admin.maintenance.brandingTitle")}
@@ -191,7 +219,7 @@ export function AdminMaintenancePanel({
               <p className="text-[11px] text-muted-foreground">{t("admin.maintenance.logoUrlHint")}</p>
             </div>
 
-            <div className="space-y-3 rounded-md border border-border p-4">
+            <div className="space-y-3 rounded-xl border border-border p-4">
               <div>
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <FileDigit className="h-4 w-4" /> {t("admin.maintenance.namingTitle")}
@@ -210,7 +238,7 @@ export function AdminMaintenancePanel({
               </p>
             </div>
 
-            <div className="space-y-3 rounded-md border border-border p-4">
+            <div className="space-y-3 rounded-xl border border-border p-4">
               <div>
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <Film className="h-4 w-4" /> {t("admin.maintenance.videoTitle")}
@@ -220,33 +248,28 @@ export function AdminMaintenancePanel({
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label>{t("admin.maintenance.maxVideoSize")}</Label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      type="number"
-                      min={0}
-                      value={String(bytesToMiB(configDraft.media?.max_video_bytes))}
-                      onChange={(event) => patchMedia({ max_video_bytes: mibToBytes(event.target.value) })}
-                    />
-                    <span className="shrink-0 text-xs text-muted-foreground">MiB</span>
-                  </div>
+                  <RollingNumberInput
+                    ariaLabel={t("admin.maintenance.maxVideoSize")}
+                    min={0}
+                    value={bytesToMiB(configDraft.media?.max_video_bytes)}
+                    suffix="MiB"
+                    onValueChange={(next) => patchMedia({ max_video_bytes: mibToBytes(String(next)) })}
+                  />
                 </div>
               </div>
               <p className="text-[11px] text-muted-foreground">{t("admin.maintenance.maxVideoSizeHint")}</p>
             </div>
 
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>{t("admin.maintenance.defaultStrategy")}</Label>
-                <select
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-ring"
-                  value={originalStorage.default_strategy}
-                  onChange={(event) => patchOriginalStorage({ default_strategy: event.target.value })}
-                >
-                  {Array.from(new Set(defaultOptions)).map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </select>
-              </div>
+            <div className="max-w-xs space-y-1.5">
+              <Label>{t("admin.maintenance.defaultStrategy")}</Label>
+              <SelectMenu
+                ariaLabel={t("admin.maintenance.defaultStrategy")}
+                value={originalStorage.default_strategy}
+                onValueChange={(next) => patchOriginalStorage({ default_strategy: next })}
+                align="start"
+                fullWidth
+                options={Array.from(new Set(defaultOptions)).map((name) => ({ value: name, label: name }))}
+              />
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -259,21 +282,24 @@ export function AdminMaintenancePanel({
 
             <div className="space-y-4">
               {strategies.length === 0 && (
-                <div className="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
                   {t("admin.maintenance.emptyStrategies")}
                 </div>
               )}
-              {strategies.map((strategy, index) => (
-                <StrategyEditor
-                  key={index}
-                  strategy={strategy}
-                  onChange={(patch) => updateStrategy(index, patch)}
-                  onRemove={() => removeStrategy(index)}
-                />
-              ))}
+              {strategies.map((strategy, index) => {
+                const key = getStrategyKey(strategy);
+                return (
+                  <StrategyEditor
+                    key={key}
+                    strategy={strategy}
+                    onChange={(patch) => updateStrategy(index, patch)}
+                    onRemove={() => removeStrategy(key)}
+                  />
+                );
+              })}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-primary/25 bg-primary/5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
               <p className="text-xs text-muted-foreground">
                 {hasUnsavedChanges ? t("admin.maintenance.unsavedChanges") : t("admin.maintenance.configSaved")}
               </p>
@@ -298,30 +324,82 @@ function StrategyEditor({
   onRemove: () => void;
 }) {
   const { t } = useI18n();
+  const [exiting, setExiting] = useState(false);
+
+  const handleRemove = () => {
+    if (exiting) return;
+    setExiting(true);
+    window.setTimeout(() => onRemove(), 350);
+  };
 
   return (
-    <div className="space-y-3 rounded-md border border-border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm font-medium">{strategy.name || t("admin.maintenance.unnamed")} · {strategy.type}</div>
-        <Button type="button" variant="ghost" size="sm" onClick={onRemove}>
-          <Trash2 className="h-4 w-4" /> {t("pages.asset.delete")}
-        </Button>
-      </div>
+    <div data-exiting={exiting ? "true" : "false"} className="nya-removable animate-fade-up">
+      <div className="nya-removable-inner">
+        <div className="space-y-3 rounded-xl border border-border/85 bg-card/85 p-4 shadow-sm transition-colors hover:border-primary/35">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-medium">
+              {strategy.name || t("admin.maintenance.unnamed")} · {strategy.type}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={exiting}
+              onClick={handleRemove}
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="h-4 w-4" /> {t("pages.asset.delete")}
+            </Button>
+          </div>
 
-      <div className="grid gap-3 md:grid-cols-3">
-        <TextField label={t("admin.maintenance.storageStrategy.name")} description={t("admin.maintenance.storageStrategy.nameHint")} value={strategy.name} onChange={(value) => onChange({ name: value })} />
-        <SelectField label={t("admin.maintenance.storageStrategy.type")} description={t("admin.maintenance.storageStrategy.typeHint")} value={strategy.type} options={STRATEGY_TYPES} onChange={(value) => onChange({ type: value })} />
-        <TextField label={t("admin.maintenance.storageStrategy.prefix")} description={t("admin.maintenance.storageStrategy.prefixHint")} value={strategy.prefix} onChange={(value) => onChange({ prefix: value })} />
-        {commonFields(strategy, onChange, t)}
-        <NumberField label={t("admin.maintenance.storageStrategy.timeoutSeconds")} description={t("admin.maintenance.storageStrategy.timeoutSecondsHint")} value={strategy.timeout_seconds} onChange={(value) => onChange({ timeout_seconds: value })} />
+          <div className="grid gap-3 md:grid-cols-3">
+            <TextField
+              label={t("admin.maintenance.storageStrategy.name")}
+              description={t("admin.maintenance.storageStrategy.nameHint")}
+              value={strategy.name}
+              onChange={(value) => onChange({ name: value })}
+            />
+            <SelectField
+              label={t("admin.maintenance.storageStrategy.type")}
+              description={t("admin.maintenance.storageStrategy.typeHint")}
+              value={strategy.type}
+              options={STRATEGY_TYPES}
+              onChange={(value) => onChange({ type: value })}
+            />
+            <TextField
+              label={t("admin.maintenance.storageStrategy.prefix")}
+              description={t("admin.maintenance.storageStrategy.prefixHint")}
+              value={strategy.prefix}
+              onChange={(value) => onChange({ prefix: value })}
+            />
+            {commonFields(strategy, onChange, t)}
+            <NumberField
+              label={t("admin.maintenance.storageStrategy.timeoutSeconds")}
+              description={t("admin.maintenance.storageStrategy.timeoutSecondsHint")}
+              value={strategy.timeout_seconds}
+              onChange={(value) => onChange({ timeout_seconds: value })}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
-function commonFields(strategy: StorageStrategyConfig, onChange: (patch: Partial<StorageStrategyConfig>) => void, t: (key: string) => string) {
+function commonFields(
+  strategy: StorageStrategyConfig,
+  onChange: (patch: Partial<StorageStrategyConfig>) => void,
+  t: (key: string) => string
+) {
   if (strategy.type === "local") {
-    return <TextField label={t("admin.maintenance.storageStrategy.rootPath")} description={t("admin.maintenance.storageStrategy.rootPathHint")} value={strategy.root_path} onChange={(value) => onChange({ root_path: value })} />;
+    return (
+      <TextField
+        label={t("admin.maintenance.storageStrategy.rootPath")}
+        description={t("admin.maintenance.storageStrategy.rootPathHint")}
+        value={strategy.root_path}
+        onChange={(value) => onChange({ root_path: value })}
+      />
+    );
   }
   if (strategy.type === "aliyun_oss") {
     return (
@@ -401,7 +479,12 @@ function NumberField({
   return (
     <div className="space-y-1.5">
       <Label>{label}</Label>
-      <Input type="number" min={1} value={String(value)} onChange={(event) => onChange(toPositiveInt(event.target.value))} />
+      <RollingNumberInput
+        ariaLabel={label}
+        min={1}
+        value={value}
+        onValueChange={(next) => onChange(toPositiveInt(String(next)))}
+      />
       {description && <p className="text-[11px] leading-4 text-muted-foreground">{description}</p>}
     </div>
   );
@@ -423,15 +506,14 @@ function SelectField({
   return (
     <div className="space-y-1.5">
       <Label>{label}</Label>
-      <select
-        className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-ring"
+      <SelectMenu
+        ariaLabel={label}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {options.map((option) => (
-          <option key={option} value={option}>{option}</option>
-        ))}
-      </select>
+        onValueChange={onChange}
+        align="start"
+        fullWidth
+        options={options.map((option) => ({ value: option, label: option }))}
+      />
       {description && <p className="text-[11px] leading-4 text-muted-foreground">{description}</p>}
     </div>
   );
@@ -442,7 +524,12 @@ function makeStorageStrategy(type: string, index: number): StorageStrategyConfig
     name: `${type}-${index}`,
     type,
     prefix: "original",
-    endpoint: type === "upyun" ? "https://v0.api.upyun.com" : type === "onedrive" ? "https://graph.microsoft.com/v1.0" : "",
+    endpoint:
+      type === "upyun"
+        ? "https://v0.api.upyun.com"
+        : type === "onedrive"
+          ? "https://graph.microsoft.com/v1.0"
+          : "",
     bucket: "",
     region: "",
     username: "",

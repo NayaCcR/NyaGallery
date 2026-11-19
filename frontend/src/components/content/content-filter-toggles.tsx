@@ -49,22 +49,22 @@ function FilterSwitch({
       title={title}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "inline-flex h-8 select-none items-center gap-2 rounded-full border px-3 text-xs font-medium transition-colors focus-ring",
+        "inline-flex h-8 select-none items-center gap-2 rounded-full border px-3 text-xs font-medium transition-all duration-150 active:scale-[0.97] focus-ring",
         checked
-          ? "border-primary/50 bg-primary/10 text-foreground"
-          : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+          ? "border-primary/50 bg-primary/10 text-foreground shadow-sm"
+          : "border-border bg-background text-muted-foreground hover:border-primary/30 hover:bg-muted hover:text-foreground"
       )}
     >
       <span>{label}</span>
       <span
         className={cn(
-          "relative inline-flex h-4 w-7 items-center rounded-full transition-colors",
+          "relative inline-flex h-4 w-7 items-center rounded-full transition-colors duration-200",
           checked ? "bg-primary" : "bg-muted-foreground/30"
         )}
       >
         <span
           className={cn(
-            "inline-block h-3 w-3 rounded-full bg-white shadow transition-transform",
+            "inline-block h-3 w-3 rounded-full bg-white shadow transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)]",
             checked ? "translate-x-3.5" : "translate-x-0.5"
           )}
         />

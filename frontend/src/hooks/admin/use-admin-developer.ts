@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/components/providers/auth-provider";
 import { useI18n } from "@/components/providers/locale-provider";
 import { ApiError, NyaApi } from "@/lib/api";
 import type { BackendConfig, DeveloperConfigResponse, DeveloperConsoleResponse } from "@/lib/types";
@@ -13,6 +15,8 @@ type UseAdminDeveloperOptions = {
 
 export function useAdminDeveloper({ run, onError }: UseAdminDeveloperOptions) {
   const { t } = useI18n();
+  const { refreshMe } = useAuth();
+  const queryClient = useQueryClient();
   const [configResponse, setConfigResponse] = useState<DeveloperConfigResponse | null>(null);
   const [configDraft, setConfigDraft] = useState<BackendConfig | null>(null);
   const [consoleStatus, setConsoleStatus] = useState<DeveloperConsoleResponse | null>(null);
@@ -40,9 +44,11 @@ export function useAdminDeveloper({ run, onError }: UseAdminDeveloperOptions) {
     if (response) {
       setConfigResponse(response);
       setConfigDraft(response.config);
+      void queryClient.invalidateQueries({ queryKey: ["site-config"] });
+      refreshMe();
     }
     return response;
-  }, [configDraft, run, t]);
+  }, [configDraft, queryClient, refreshMe, run, t]);
 
   const loadDeveloperConsole = useCallback(async () => {
     try {

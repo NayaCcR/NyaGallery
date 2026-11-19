@@ -9,6 +9,9 @@ import { useI18n } from "@/components/providers/locale-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RollingNumberInput } from "@/components/ui/rolling-number-input";
+import { SegmentedControl as SlidingSegmentedControl } from "@/components/ui/segmented-control";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { cn } from "@/lib/utils";
 import type { AdminPollingMode } from "@/hooks/admin/use-admin-operations";
 import { SyncLogList, type SyncBulkAction } from "@/components/admin/admin-sync-log-list";
@@ -85,27 +88,14 @@ export function SegmentedControl<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={cn("flex flex-wrap gap-1 rounded-lg border border-border bg-muted/40 p-1", className)}>
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            disabled={option.disabled}
-            onClick={() => onChange(option.value)}
-            className={cn(
-              "h-8 min-w-[4.5rem] flex-1 rounded-md px-3 text-xs font-medium transition-colors focus-ring disabled:cursor-not-allowed disabled:opacity-50",
-              active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
+    <SlidingSegmentedControl
+      ariaLabel={ariaLabel}
+      value={value}
+      onValueChange={onChange}
+      options={options}
+      fullWidth
+      className={className}
+    />
   );
 }
 
@@ -133,29 +123,16 @@ export function SyncNumberField({
   return (
     <div className="space-y-1.5">
       <Label>{label}</Label>
-      <div className="relative">
-        <Input
-          type="number"
-          min={min}
-          max={max}
-          step={step}
-          value={value === "" ? "" : String(value)}
-          className={cn(suffix && "pr-8")}
-          onChange={(event) => {
-            const raw = event.target.value;
-            if (raw === "" && allowEmpty) {
-              onChange("");
-              return;
-            }
-            const parsed = Number(raw);
-            if (!Number.isFinite(parsed)) return;
-            onChange(Math.min(max ?? Number.MAX_SAFE_INTEGER, Math.max(min ?? 0, parsed)));
-          }}
-        />
-        {suffix && (
-          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground">{suffix}</span>
-        )}
-      </div>
+      <RollingNumberInput
+        ariaLabel={label}
+        value={value}
+        onValueChange={onChange}
+        min={min ?? 0}
+        max={max}
+        step={step ?? 1}
+        allowEmpty={allowEmpty}
+        suffix={suffix}
+      />
       {hint && <p className="text-[11px] leading-4 text-muted-foreground">{hint}</p>}
     </div>
   );
@@ -177,19 +154,17 @@ export function StorageStrategySelect({
   return (
     <div className="space-y-1.5">
       <Label>{label}</Label>
-      <select
-        className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-ring"
+      <SelectMenu
+        ariaLabel={label}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {options.map((strategy) => (
-          <option key={strategy.name} value={strategy.name}>
-            {strategy.name}
-            {strategy.is_default ? ` (${t("common.defaultOption")})` : ""}
-            {strategy.type && strategy.type !== strategy.name ? ` · ${strategy.type}` : ""}
-          </option>
-        ))}
-      </select>
+        onValueChange={onChange}
+        align="start"
+        fullWidth
+        options={options.map((strategy) => ({
+          value: strategy.name,
+          label: `${strategy.name}${strategy.is_default ? ` (${t("common.defaultOption")})` : ""}${strategy.type && strategy.type !== strategy.name ? ` · ${strategy.type}` : ""}`,
+        }))}
+      />
     </div>
   );
 }
@@ -340,18 +315,17 @@ export function SavedCredentialList({
     <div className="space-y-3">
       <div className="space-y-1.5">
         <Label>{selectLabel}</Label>
-        <select
-          className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-ring"
+        <SelectMenu
+          ariaLabel={selectLabel}
           value={selectedId ? String(selectedId) : ""}
-          onChange={(event) => onSelect(event.target.value ? Number(event.target.value) : null)}
-        >
-          <option value="">{noneLabel}</option>
-          {active.map((item) => (
-            <option key={item.id} value={String(item.id)}>
-              {item.title}
-            </option>
-          ))}
-        </select>
+          onValueChange={(next) => onSelect(next ? Number(next) : null)}
+          align="start"
+          fullWidth
+          options={[
+            { value: "", label: noneLabel },
+            ...active.map((item) => ({ value: String(item.id), label: item.title })),
+          ]}
+        />
       </div>
       {items.length === 0 ? (
         <EmptyLine text={emptyLabel} />

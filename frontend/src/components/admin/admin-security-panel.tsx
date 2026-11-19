@@ -2,7 +2,9 @@
 
 import { Download, Network, RefreshCw, Save, Search, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DateTimePicker } from "@/components/ui/date-time-picker";
 import { Input } from "@/components/ui/input";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { LimitGrid, NumberField, SelectField, ToggleField } from "@/components/admin/admin-fields";
 import { AccessLogRow } from "@/components/admin/admin-operation-rows";
 import { bytesToMiB, formatDate, limitValue } from "@/components/admin/admin-format";
@@ -150,16 +152,12 @@ export function AdminSecurityPanel({
           />
 
           <div className="grid gap-3 lg:grid-cols-[220px_1fr]">
-            <label className="space-y-1.5">
-              <span className="text-xs text-muted-foreground">{t("admin.security.roleOverride")}</span>
-              <select
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm focus-ring"
-                value={roleLimitTarget}
-                onChange={(e) => onRoleLimitTargetChange(e.target.value as Role)}
-              >
-                {ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
-              </select>
-            </label>
+            <SelectField
+              label={t("admin.security.roleOverride")}
+              value={roleLimitTarget}
+              options={ROLES.map((role) => ({ value: role, label: role }))}
+              onChange={(value) => onRoleLimitTargetChange(value)}
+            />
             <LimitGrid
               title={t("admin.security.roleOverrideHint")}
               concurrency={limitValue(securityDraft.role_limits, roleLimitTarget, "max_user_concurrency")}
@@ -172,16 +170,12 @@ export function AdminSecurityPanel({
           </div>
 
           <div className="grid gap-3 lg:grid-cols-[220px_1fr]">
-            <label className="space-y-1.5">
-              <span className="text-xs text-muted-foreground">{t("admin.security.userOverride")}</span>
-              <select
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm focus-ring"
-                value={userLimitTarget}
-                onChange={(e) => onUserLimitTargetChange(e.target.value)}
-              >
-                {users.map((user) => <option key={user.id} value={user.username}>{user.username} ({user.role})</option>)}
-              </select>
-            </label>
+            <SelectField
+              label={t("admin.security.userOverride")}
+              value={userLimitTarget}
+              options={users.map((user) => ({ value: user.username, label: `${user.username} (${user.role})` }))}
+              onChange={(value) => onUserLimitTargetChange(value)}
+            />
             <LimitGrid
               title={t("admin.security.userOverrideHint")}
               concurrency={limitValue(securityDraft.user_limits, userLimitTarget, "max_user_concurrency")}
@@ -220,9 +214,38 @@ export function AdminSecurityPanel({
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           <Input value={accessLogAsset} onChange={(e) => onAccessLogAssetChange(e.target.value)} placeholder={t("admin.security.accessLogAssetPlaceholder")} />
           <Input value={accessLogUser} onChange={(e) => onAccessLogUserChange(e.target.value)} placeholder={t("admin.security.accessLogUserPlaceholder")} />
-          <select value={accessLogType} onChange={(e) => onAccessLogTypeChange(e.target.value)} className="h-9 rounded-md border border-input bg-transparent px-3 text-sm"><option value="">{t("admin.security.accessLogTypeAll")}</option><option value="metadata">metadata</option><option value="preview">preview</option><option value="thumb">thumb</option><option value="original">original</option><option value="short_link">short_link</option><option value="share_link">share_link</option></select>
-          <Input type="datetime-local" value={accessLogAfter} onChange={(e) => onAccessLogAfterChange(e.target.value)} aria-label={t("admin.security.accessLogAfter")} />
-          <Input type="datetime-local" value={accessLogBefore} onChange={(e) => onAccessLogBeforeChange(e.target.value)} aria-label={t("admin.security.accessLogBefore")} />
+          <SelectMenu
+            ariaLabel={t("admin.security.accessLogTypeAll")}
+            value={accessLogType}
+            onValueChange={onAccessLogTypeChange}
+            align="start"
+            fullWidth
+            options={[
+              { value: "", label: t("admin.security.accessLogTypeAll") },
+              { value: "metadata", label: "metadata" },
+              { value: "preview", label: "preview" },
+              { value: "thumb", label: "thumb" },
+              { value: "original", label: "original" },
+              { value: "short_link", label: "short_link" },
+              { value: "share_link", label: "share_link" },
+            ]}
+          />
+          <DateTimePicker
+            mode="datetime"
+            value={accessLogAfter}
+            onValueChange={onAccessLogAfterChange}
+            ariaLabel={t("admin.security.accessLogAfter")}
+            placeholder={t("admin.security.accessLogAfter")}
+            align="end"
+          />
+          <DateTimePicker
+            mode="datetime"
+            value={accessLogBefore}
+            onValueChange={onAccessLogBeforeChange}
+            ariaLabel={t("admin.security.accessLogBefore")}
+            placeholder={t("admin.security.accessLogBefore")}
+            align="end"
+          />
         </div>
         <div className="max-h-96 overflow-auto rounded-lg border border-border">
           {accessLogs.map((log) => <AccessLogRow key={log.id} log={log} />)}

@@ -93,7 +93,7 @@ export function MasonryGrid({
     >
       {buckets.map((bucket, i) => (
         <div key={i} className="flex flex-col gap-3">
-          {bucket.map(({ asset, count, href }) => (
+          {bucket.map(({ asset, count, href }, rowIndex) => (
             <AssetCard
               key={asset.asset_key}
               asset={asset}
@@ -102,6 +102,7 @@ export function MasonryGrid({
               href={href}
               groupCount={count}
               groupLabel={count > 1 ? t("gallery.groupLabel", { count }) : undefined}
+              staggerIndex={rowIndex * columns + i}
             />
           ))}
         </div>

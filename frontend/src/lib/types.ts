@@ -2,6 +2,7 @@
 // See nyagallery/db.py::asset_to_dict and nyagallery/tags.py.
 
 export type Role = "guest" | "viewer" | "editor" | "admin" | "developer";
+export type AvatarMode = "none" | "gravatar" | "custom";
 
 export interface SiteConfigResponse {
   project_homepage: string;
@@ -11,6 +12,8 @@ export interface SiteConfigResponse {
   logo_url?: string | null;
   layout?: string | null;
   private_asset_image?: string | null;
+  gravatar_source?: "official" | "custom" | string;
+  gravatar_base_url?: string;
 }
 
 export interface BackendConfig {
@@ -35,6 +38,8 @@ export interface BackendConfig {
     logo_url: string;
     layout: string;
     private_asset_image: string;
+    gravatar_source?: "official" | "custom" | string;
+    gravatar_custom_url?: string;
   };
   media: {
     max_frame_pixels: number;
@@ -498,6 +503,7 @@ export interface PostAttachment {
   description: string;
   is_sensitive: boolean;
   asset_available: boolean;
+  original_url?: string | null;
   preview_url: string | null;
   thumb_url: string | null;
 }
@@ -518,6 +524,7 @@ export interface Post {
   language: string | null;
   visibility: string;
   age_rating: string | null;
+  is_sensitive?: boolean;
   tags: string[];
   canonical_tags: string[];
   metrics: Record<string, number>;
@@ -828,6 +835,7 @@ export interface PostListResponse {
   source: string;
   q: string;
   total: number;
+  hidden_sensitive_count?: number;
   has_more: boolean;
   sources: PostSourceCount[];
 }
@@ -1101,6 +1109,10 @@ export interface UserSummary {
   id: number;
   username: string;
   role: Role;
+  email?: string | null;
+  nickname?: string;
+  avatar_mode?: AvatarMode;
+  avatar_url?: string | null;
 }
 
 export interface ShareGroupMember {
@@ -1155,6 +1167,18 @@ export interface IssueTokenResponse {
   token: string;
 }
 
+export interface UserProfileResponse {
+  username: string;
+  user_id: number;
+  nickname: string;
+  email: string;
+  avatar_mode: AvatarMode;
+  avatar_url: string | null;
+  gravatar_email: string;
+  avatar_custom_url: string;
+  has_uploaded_avatar: boolean;
+}
+
 export interface MeResponse {
   username: string;
   role: Role;
@@ -1162,6 +1186,13 @@ export interface MeResponse {
   permissions: string[];
   auth_method?: "guest" | "session" | "bearer" | string;
   csrf_token?: string | null;
+  nickname?: string;
+  email?: string;
+  avatar_mode?: AvatarMode;
+  avatar_url?: string | null;
+  gravatar_email?: string;
+  avatar_custom_url?: string;
+  has_uploaded_avatar?: boolean;
 }
 
 export interface LoginResponse extends MeResponse {}

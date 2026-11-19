@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { Construction } from "lucide-react";
 import { useI18n } from "@/components/providers/locale-provider";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -59,7 +61,28 @@ export default function EntitiesPage() {
   }
 
   return <main className="container space-y-6 py-6">
-    <header><h1 className="text-2xl font-semibold">{t("pages.entities.title")}</h1><p className="mt-1 text-sm text-muted-foreground">{t("pages.entities.description")}</p></header>
+    <header className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <h1 className="text-2xl font-semibold">{t("pages.entities.title")}</h1>
+        <Badge className="gap-1 border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300">
+          <Construction className="h-3 w-3" aria-hidden="true" />
+          {t("pages.entities.wipBadge")}
+        </Badge>
+      </div>
+      <p className="text-sm text-muted-foreground">{t("pages.entities.description")}</p>
+      <div
+        role="status"
+        className="flex items-start gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+      >
+        <Construction className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+        <div className="space-y-0.5">
+          <div className="font-medium">{t("pages.entities.wipTitle")}</div>
+          <p className="text-xs leading-relaxed text-amber-900/80 dark:text-amber-200/80">
+            {t("pages.entities.wipDescription")}
+          </p>
+        </div>
+      </div>
+    </header>
     <section className="space-y-4 rounded-lg border border-border bg-card p-5">
       <div className="flex items-center justify-between"><h2 className="font-medium">{editingId === null ? t("pages.entities.create") : t("pages.entities.edit")}</h2>{editingId !== null && <Button variant="ghost" onClick={reset}>{t("common.cancel")}</Button>}</div>
       <div className="grid gap-3 sm:grid-cols-3"><label className="space-y-1"><Label>{t("pages.entities.type")}</Label><Input value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value })} /></label><label className="space-y-1"><Label>{t("pages.entities.entityId")}</Label><Input value={draft.entity_id} onChange={(event) => setDraft({ ...draft, entity_id: event.target.value })} /></label><label className="space-y-1"><Label>{t("pages.entities.name")}</Label><Input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label></div>

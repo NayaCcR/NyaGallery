@@ -5,6 +5,7 @@ import { Copy, ExternalLink, FolderInput, Globe2, KeyRound, ShieldAlert, ShieldC
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { TextAreaField } from "@/components/admin/admin-fields";
 import { PixivLogRow } from "@/components/admin/admin-operation-rows";
 import { PixivCookieManager, PixivTokenManager } from "@/components/admin/pixiv-credential-managers";
@@ -253,28 +254,36 @@ export function AdminPixivPanel({
           <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-1.5">
             <Label>{t("admin.pixiv.sourceScope")}</Label>
-            <select
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm focus-ring"
+            <SelectMenu
+              ariaLabel={t("admin.pixiv.sourceScope")}
               value={pixivSourceMode}
-              onChange={(e) => onPixivSourceModeChange(e.target.value as PixivSourceMode)}
-            >
-              <option value="artist_works">{t("admin.pixiv.scopeArtistWorks")}</option>
-              <option value="bookmarks">{t("admin.pixiv.scopeBookmarks")}</option>
-              <option value="following" disabled>{t("admin.pixiv.scopeFollowing")}</option>
-              <option value="search_tag" disabled>{t("admin.pixiv.scopeSearchTag")}</option>
-              <option value="ranking" disabled>{t("admin.pixiv.scopeRanking")}</option>
-            </select>
+              align="start"
+              fullWidth
+              onValueChange={(next) => onPixivSourceModeChange(next as PixivSourceMode)}
+              options={[
+                { value: "artist_works", label: t("admin.pixiv.scopeArtistWorks") },
+                { value: "bookmarks", label: t("admin.pixiv.scopeBookmarks") },
+                { value: "following", label: t("admin.pixiv.scopeFollowing"), disabled: true },
+                { value: "search_tag", label: t("admin.pixiv.scopeSearchTag"), disabled: true },
+                { value: "ranking", label: t("admin.pixiv.scopeRanking"), disabled: true },
+              ]}
+            />
             {pixivSourceMode === "bookmarks" && (
               <div className="mt-2 flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground">{t("admin.pixiv.restrictLabel")}</Label>
-                <select
-                  className="flex h-8 flex-1 rounded-md border border-input bg-transparent px-2 text-xs focus-ring"
+                <SelectMenu
+                  ariaLabel={t("admin.pixiv.restrictLabel")}
                   value={pixivRestrict}
-                  onChange={(e) => onPixivRestrictChange(e.target.value)}
-                >
-                  <option value="public">{t("admin.pixiv.restrictPublic")}</option>
-                  <option value="private">{t("admin.pixiv.restrictPrivate")}</option>
-                </select>
+                  size="sm"
+                  align="start"
+                  fullWidth
+                  className="max-w-[12rem] flex-1"
+                  onValueChange={onPixivRestrictChange}
+                  options={[
+                    { value: "public", label: t("admin.pixiv.restrictPublic") },
+                    { value: "private", label: t("admin.pixiv.restrictPrivate") },
+                  ]}
+                />
               </div>
             )}
           </div>

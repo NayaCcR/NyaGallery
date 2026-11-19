@@ -124,6 +124,8 @@ export default function LoginPage() {
             <Input
               id="password"
               type="password"
+              showPasswordLabel={t("auth.showPassword")}
+              hidePasswordLabel={t("auth.hidePassword")}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete={activeMode === "register" ? "new-password" : "current-password"}

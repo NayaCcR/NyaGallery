@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ChevronDown, Shuffle, X } from "lucide-react";
+import { ArrowRight, ChevronDown, Shuffle, Sparkles, X } from "lucide-react";
 import { ContentFilterToggles } from "@/components/content/content-filter-toggles";
 import { useI18n } from "@/components/providers/locale-provider";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,15 @@ import { NyaApi } from "@/lib/api";
 export default function SearchPage() {
   const { locale, t } = useI18n();
   const [naturalQuery, setNaturalQuery] = useState("");
-  const [naturalPlan, setNaturalPlan] = useState<{ query: string; after: string | null; before: string | null } | null>(null);
+  const [parsingNatural, setParsingNatural] = useState(false);
+  const [naturalPlan, setNaturalPlan] = useState<{
+    query: string;
+    after: string | null;
+    before: string | null;
+  } | null>(null);
+  const [activeSelector, setActiveSelector] = useState<string | null>(null);
+  const selectorBarRef = useRef<HTMLDivElement>(null);
+
   const {
     selected,
     setSelected,
@@ -25,8 +33,6 @@ export default function SearchPage() {
     catalogGroups,
     technicalGroups,
     technicalCount,
-    openSelectors,
-    setOpenSelectors,
     showTechnical,
     setShowTechnical,
     excludeAnimated,
@@ -46,38 +52,131 @@ export default function SearchPage() {
     randomError,
     handleRandom,
   } = useRandomPreview(effectiveQueryParts.join(" "));
+
+  useEffect(() => {
+    if (!activeSelector) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (selectorBarRef.current && !selectorBarRef.current.contains(event.target as Node)) {
+        setActiveSelector(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setActiveSelector(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeSelector]);
+
   const tagDetails = useMemo(() => {
     const entries = [...selectorGroups, ...catalogGroups, ...technicalGroups]
       .flatMap(([, tags]) => tags)
       .map((tag) => [tag.name, tag] as const);
     return new Map(entries);
   }, [catalogGroups, selectorGroups, technicalGroups]);
+
   const labelForTag = useCallback(
     (name: string) => tagLabel(name, tagDetails.get(name)?.labels, locale),
     [locale, tagDetails]
   );
-  const parseNatural = async () => {
-    const plan = await NyaApi.parseSearchQuery(naturalQuery);
-    setNaturalPlan(plan);
+
+  const runNaturalParse = async (autoSubmit: boolean) => {
+    if (!naturalQuery.trim() || parsingNatural) return;
+    setParsingNatural(true);
+    try {
+      const plan = await NyaApi.parseSearchQuery(naturalQuery);
+      setNaturalPlan(plan);
+      if (autoSubmit && plan.query) {
+        const tokens = plan.query.split(/\s+/).filter(Boolean);
+        setSelected(tokens);
+        submit(tokens);
+      }
+    } finally {
+      setParsingNatural(false);
+    }
   };
+
   const applyNatural = () => {
     if (!naturalPlan) return;
-    setSelected(naturalPlan.query ? naturalPlan.query.split(/\s+/).filter(Boolean) : []);
-    submit(naturalPlan.query ? naturalPlan.query.split(/\s+/).filter(Boolean) : []);
+    const tokens = naturalPlan.query ? naturalPlan.query.split(/\s+/).filter(Boolean) : [];
+    setSelected(tokens);
+    submit(tokens);
   };
 
   return (
     <div className="container max-w-5xl py-8">
-      <div className="mb-6 space-y-2">
-        <h1 className="text-2xl font-semibold">{t("pages.search.title")}</h1>
+      <div className="mb-6 space-y-1.5">
+        <h1 className="text-2xl font-semibold tracking-tight">{t("pages.search.title")}</h1>
         <p className="text-sm text-muted-foreground">{t("pages.search.description")}</p>
       </div>
 
-      <div className="mb-4 space-y-2 rounded-lg border border-border bg-card p-3">
-        <div className="flex gap-2"><input value={naturalQuery} onChange={(event) => setNaturalQuery(event.target.value)} placeholder={t("pages.search.naturalPlaceholder")} className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm" /><Button variant="outline" onClick={() => void parseNatural()} disabled={!naturalQuery.trim()}>{t("pages.search.parseNatural")}</Button></div>
-        {naturalPlan && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{naturalPlan.query || t("pages.search.noTagsParsed")} {naturalPlan.after && ` · ${naturalPlan.after} → ${naturalPlan.before}`}</span><Button size="sm" onClick={applyNatural}>{t("pages.search.applyNatural")}</Button></div>}
+      <div className="glass-surface mb-4 space-y-2.5 rounded-2xl p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Sparkles className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary/80" />
+            <input
+              value={naturalQuery}
+              onChange={(event) => setNaturalQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void runNaturalParse(event.ctrlKey || event.metaKey);
+                }
+              }}
+              placeholder={t("pages.search.naturalPlaceholder")}
+              className="h-9 w-full rounded-lg border border-input bg-background/80 pl-9 pr-8 text-sm transition-colors focus-ring"
+            />
+            {naturalQuery && (
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={() => {
+                  setNaturalQuery("");
+                  setNaturalPlan(null);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9"
+            onClick={() => void runNaturalParse(false)}
+            disabled={!naturalQuery.trim() || parsingNatural}
+          >
+            {parsingNatural ? <Spinner className="h-3.5 w-3.5" /> : null}
+            {t("pages.search.parseNatural")}
+          </Button>
+          <Button
+            size="sm"
+            className="h-9"
+            onClick={() => void runNaturalParse(true)}
+            disabled={!naturalQuery.trim() || parsingNatural}
+          >
+            <ArrowRight className="h-3.5 w-3.5" />
+            {t("pages.search.parseAndSearch")}
+          </Button>
+        </div>
+        {naturalPlan && (
+          <div className="animate-slide-down flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+            <span className="truncate font-mono text-foreground">
+              {naturalPlan.query || t("pages.search.noTagsParsed")}
+              {naturalPlan.after && ` · ${naturalPlan.after} → ${naturalPlan.before}`}
+            </span>
+            <Button size="sm" onClick={applyNatural}>
+              {t("pages.search.applyNatural")}
+            </Button>
+          </div>
+        )}
       </div>
-      <div className="flex items-stretch gap-2">
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
         <div className="min-w-0 flex-1">
           <TagChipInput
             tags={selected}
@@ -86,28 +185,30 @@ export default function SearchPage() {
             placeholder={t("pages.search.inputPlaceholder")}
           />
         </div>
-        <div className="flex shrink-0 flex-col gap-1.5">
-          <Button onClick={() => submit()} className="h-9 gap-1">
-            <ArrowRight className="h-4 w-4" />
-            {t("pages.search.title")}
-          </Button>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+          <div className="flex items-center gap-1.5">
+            <Button onClick={() => submit()} className="h-9 gap-1">
+              <ArrowRight className="h-4 w-4" />
+              {t("pages.search.title")}
+            </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={handleRandom}
-              className="h-7 gap-1 text-muted-foreground"
+              className="h-9 gap-1 text-muted-foreground hover:text-foreground"
             >
               <Shuffle className="h-3.5 w-3.5" />
               {t("pages.search.random")}
             </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <ContentFilterToggles />
-            <label className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground">
+            <label className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground">
               <input
                 type="checkbox"
                 checked={excludeAnimated}
                 onChange={(e) => setExcludeAnimated(e.target.checked)}
-                className="h-3 w-3 rounded border-border accent-[hsl(var(--primary))]"
+                className="h-3.5 w-3.5 rounded border-border accent-[hsl(var(--primary))]"
               />
               {t("pages.search.excludeAnimated")}
             </label>
@@ -116,11 +217,11 @@ export default function SearchPage() {
       </div>
 
       {showRandom && (
-        <div className="relative mx-auto mt-6 max-w-3xl overflow-hidden rounded-xl border border-border bg-card">
+        <div className="animate-scale-in relative mx-auto mt-6 max-w-3xl overflow-hidden rounded-2xl border border-border bg-card shadow-lg">
           <button
             type="button"
             onClick={() => setShowRandom(false)}
-            className="absolute right-2 top-2 z-10 rounded-full bg-background/80 p-1 text-muted-foreground hover:text-foreground"
+            className="control-glow absolute right-2.5 top-2.5 z-10 rounded-full bg-background/85 p-1.5 text-muted-foreground backdrop-blur hover:text-foreground"
             aria-label={t("common.close")}
           >
             <X className="h-4 w-4" />
@@ -139,7 +240,7 @@ export default function SearchPage() {
                     <img
                       src={randomBlobUrl}
                       alt="random"
-                      className={randomLoaded ? "block w-full cursor-pointer" : "hidden"}
+                      className={randomLoaded ? "block w-full cursor-pointer animate-fade-in" : "hidden"}
                     />
                   </Link>
                 ) : (
@@ -147,12 +248,12 @@ export default function SearchPage() {
                   <img
                     src={randomBlobUrl}
                     alt="random"
-                    className={randomLoaded ? "block w-full" : "hidden"}
+                    className={randomLoaded ? "block w-full animate-fade-in" : "hidden"}
                   />
                 ))}
             </>
           )}
-          <div className="flex items-center justify-center border-t border-border p-2">
+          <div className="flex items-center justify-center gap-2 border-t border-border p-2.5">
             <Button variant="ghost" size="sm" onClick={handleRandom} className="gap-1">
               <Shuffle className="h-3.5 w-3.5" /> {t("pages.search.again")}
             </Button>
@@ -168,36 +269,39 @@ export default function SearchPage() {
       )}
 
       {selectorGroups.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div ref={selectorBarRef} className="mt-4 flex flex-wrap gap-2">
           {selectorGroups.map(([category, tags]) => {
-            const open = openSelectors[category] ?? false;
+            const open = activeSelector === category;
             const picked = tags.filter((item) => selectedSet.has(item.name));
             return (
               <div key={category} className="relative">
                 <button
                   type="button"
-                  onClick={() => setOpenSelectors((state) => ({ ...state, [category]: !state[category] }))}
+                  aria-expanded={open}
+                  onClick={() => setActiveSelector((current) => (current === category ? null : category))}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                    "control-glow inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all focus-ring",
                     picked.length > 0
                       ? "border-primary/40 bg-primary/10 text-primary"
-                      : "border-border bg-muted text-muted-foreground hover:bg-accent"
+                      : "border-border bg-muted/70 text-muted-foreground hover:bg-accent hover:text-foreground"
                   )}
                 >
                   <span className="opacity-70">{category}:</span>
-                  {picked.length > 0 ? picked.map((item) => tagLabel(item.name, item.labels, locale)).join(", ") : t("common.all")}
-                  <ChevronDown className={cn("h-3 w-3 transition-transform", open && "rotate-180")} />
+                  {picked.length > 0
+                    ? picked.map((item) => tagLabel(item.name, item.labels, locale)).join(", ")
+                    : t("common.all")}
+                  <ChevronDown className={cn("h-3 w-3 transition-transform duration-200", open && "rotate-180")} />
                 </button>
                 {open && (
-                  <div className="absolute left-0 top-full z-50 mt-1 max-h-64 w-56 overflow-auto rounded-lg border border-border bg-popover p-2 shadow-lg">
+                  <div className="nya-glass-float animate-pop-in absolute left-0 top-full z-50 mt-1.5 max-h-64 w-56 origin-top-left overflow-auto rounded-xl p-1.5">
                     {tags.map((tag) => {
                       const checked = selectedSet.has(tag.name);
                       return (
                         <label
                           key={tag.name}
                           className={cn(
-                            "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs hover:bg-accent",
-                            checked && "bg-primary/5"
+                            "flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-accent",
+                            checked && "bg-primary/10 font-medium text-primary"
                           )}
                         >
                           <input
@@ -247,7 +351,7 @@ export default function SearchPage() {
                   <label
                     key={tag.name}
                     className={cn(
-                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-all hover:opacity-80",
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-all duration-150 hover:-translate-y-px hover:opacity-90 active:scale-95",
                       categoryColor(tag.category),
                       checked && "scale-[1.02] ring-2 ring-primary ring-offset-1 ring-offset-background"
                     )}
@@ -273,47 +377,53 @@ export default function SearchPage() {
           <section>
             <button
               type="button"
+              aria-expanded={showTechnical}
               onClick={() => setShowTechnical((value) => !value)}
-              className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+              className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-ring"
             >
-              <ChevronDown className={cn("h-4 w-4 transition-transform", showTechnical && "rotate-180")} />
+              <ChevronDown
+                className={cn("h-4 w-4 transition-transform duration-200", showTechnical && "rotate-180")}
+              />
               {t("pages.search.technicalTags")}
               <span className="text-xs opacity-60">({technicalCount})</span>
             </button>
-            {showTechnical && (
-              <div className="mt-3 space-y-4">
-                {technicalGroups.map(([category, tags]) => (
-                  <div key={category}>
-                    <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground/60">
-                      {category}
-                    </h3>
-                    <div className="flex flex-wrap gap-1.5">
-                      {tags.map((tag) => {
-                        const checked = selectedSet.has(tag.name);
-                        return (
-                          <label
-                            key={tag.name}
-                            className={cn(
-                              "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] opacity-70 transition-all hover:opacity-80",
-                              checked && "scale-[1.02] opacity-100 ring-2 ring-primary ring-offset-1 ring-offset-background"
-                            )}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggle(tag.name)}
-                              className="h-3 w-3 rounded border-border accent-[hsl(var(--primary))]"
-                            />
-                            {tagLabel(tag.name, tag.labels, locale)}
-                            {tag.count > 0 && <span className="opacity-50">{tag.count}</span>}
-                          </label>
-                        );
-                      })}
+            <div data-open={showTechnical ? "true" : "false"} className="nya-collapse">
+              <div className="nya-collapse-inner">
+                <div className="mt-3 space-y-4">
+                  {technicalGroups.map(([category, tags]) => (
+                    <div key={category}>
+                      <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground/60">
+                        {category}
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {tags.map((tag) => {
+                          const checked = selectedSet.has(tag.name);
+                          return (
+                            <label
+                              key={tag.name}
+                              className={cn(
+                                "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] opacity-75 transition-all duration-150 hover:opacity-100 active:scale-95",
+                                checked &&
+                                  "scale-[1.02] opacity-100 ring-2 ring-primary ring-offset-1 ring-offset-background"
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggle(tag.name)}
+                                className="h-3 w-3 rounded border-border accent-[hsl(var(--primary))]"
+                              />
+                              {tagLabel(tag.name, tag.labels, locale)}
+                              {tag.count > 0 && <span className="opacity-50">{tag.count}</span>}
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            )}
+            </div>
           </section>
         )}
       </div>

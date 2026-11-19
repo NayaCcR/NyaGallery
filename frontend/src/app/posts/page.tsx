@@ -4,6 +4,7 @@ import { Suspense, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowDownAZ, ArrowUpAZ, Clock } from "lucide-react";
 import { PostFeed } from "@/components/posts/post-feed";
+import { useContentPreferences } from "@/components/providers/content-preferences-provider";
 import { useI18n } from "@/components/providers/locale-provider";
 import { Button } from "@/components/ui/button";
 import { usePosts } from "@/lib/hooks";
@@ -36,12 +37,14 @@ function normalizeSource(value: string | null): string {
 
 function PostsContent() {
   const { t } = useI18n();
+  const { ready: prefsReady, canViewSensitiveContent, showSensitive } = useContentPreferences();
+  const includeSensitive = canViewSensitiveContent && showSensitive;
   const params = useSearchParams();
   const router = useRouter();
   const source = useMemo(() => normalizeSource(params?.get("source") ?? null), [params]);
   const order = useMemo(() => normalizeOrder(params?.get("order") ?? null), [params]);
   const sort = useMemo(() => normalizeSort(params?.get("sort") ?? null), [params]);
-  const { data } = usePosts("", order, { sort });
+  const { data } = usePosts("", order, { sort, enabled: prefsReady, includeSensitive });
   const sources = data?.pages[0]?.sources ?? [];
   const total = data?.pages[0]?.total ?? 0;
 
@@ -60,7 +63,7 @@ function PostsContent() {
   const ModeIcon = mode.icon;
 
   return (
-    <div className="container py-6">
+    <div className="container max-w-[54rem] py-6">
       <header className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{t("pages.posts.title")}</h1>
@@ -137,7 +140,7 @@ function sourceLabel(source: string, t: (key: string) => string): string {
 
 function PostsFallback() {
   const { t } = useI18n();
-  return <div className="container py-6 text-sm text-muted-foreground">{t("common.loading")}</div>;
+  return <div className="container max-w-[54rem] py-6 text-sm text-muted-foreground">{t("common.loading")}</div>;
 }
 
 export default function PostsPage() {

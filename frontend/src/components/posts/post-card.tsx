@@ -1,23 +1,75 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ExternalLink, Heart, ImageOff, MessageCircle, Play, Repeat2, ShieldAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink, EyeOff, Heart, ImageOff, MessageCircle, Play, Repeat2, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useContentPreferences } from "@/components/providers/content-preferences-provider";
 import { useI18n } from "@/components/providers/locale-provider";
 import type { Post, PostAttachment } from "@/lib/types";
 import { cn, formatDateTime, formatNumber, isAnimatedGifMedia, isVideoMedia, truncate } from "@/lib/utils";
 
 const MAX_VISIBLE_ATTACHMENTS = 4;
+const REDUNDANT_NSFW_CW_RE = /^(r-?18g?|nsfw)$/i;
+
+function isExternalUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
+function looksLikeVideoUrl(url: string): boolean {
+  const clean = url.split(/[?#]/, 1)[0].toLowerCase();
+  return /\.(mp4|webm|mov|m4v|ogv)$/.test(clean) || /\/original$/.test(clean);
+}
+
+function dedupeUrls(urls: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of urls) {
+    const value = (raw ?? "").trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
 
 export function PostCard({ post }: { post: Post }) {
   const { locale, t } = useI18n();
+  const { showSensitive } = useContentPreferences();
   const [revealed, setRevealed] = useState(false);
-  const hidden = Boolean(post.content_warning) && !revealed;
+
+  const rating = (post.age_rating ?? "").trim().toLowerCase();
+  const isSensitivePost = Boolean(
+    post.is_sensitive ||
+      rating === "r18" ||
+      rating === "r18g" ||
+      post.attachments.some((item) => item.is_sensitive)
+  );
+  const ratingBadge =
+    rating === "r18g"
+      ? "R-18G"
+      : rating === "r18"
+        ? "R-18"
+        : isSensitivePost
+          ? t("pages.posts.nsfwBadge")
+          : null;
+
+  const rawCw = (post.content_warning ?? "").trim();
+  const effectiveCw =
+    rawCw && !(isSensitivePost && REDUNDANT_NSFW_CW_RE.test(rawCw)) ? rawCw : "";
+
+  const gatedBySensitive = isSensitivePost && !showSensitive;
+  const needsGate = Boolean(effectiveCw) || gatedBySensitive;
+  const hidden = needsGate && !revealed;
+
   const replies = post.metrics.replies ?? 0;
   const reposts = post.metrics.reposts ?? 0;
   const likes = post.metrics.likes ?? 0;
+  const xMediaTypes = Array.isArray(post.extra?.x_media_types)
+    ? (post.extra.x_media_types as string[])
+    : [];
+  const postHasGifOnly = xMediaTypes.length > 0 && xMediaTypes.every((type) => isAnimatedGifMedia(type));
 
   return (
     <article className="rounded-xl border border-border bg-card p-4 shadow-sm transition-shadow hover:shadow-md">
@@ -30,6 +82,14 @@ export function PostCard({ post }: { post: Post }) {
               <span className="truncate text-xs text-muted-foreground">@{truncate(post.author_handle, 32)}</span>
             )}
             <Badge variant="outline" className="shrink-0">{sourceLabel(post.source, t)}</Badge>
+            {ratingBadge && (
+              <Badge
+                variant="outline"
+                className="shrink-0 border-rose-500/45 bg-rose-500/10 text-rose-600 dark:text-rose-300"
+              >
+                {ratingBadge}
+              </Badge>
+            )}
           </div>
           {post.posted_at && (
             <time className="mt-0.5 block text-xs text-muted-foreground" dateTime={post.posted_at} title={post.posted_at}>
@@ -51,10 +111,12 @@ export function PostCard({ post }: { post: Post }) {
         )}
       </header>
 
-      {post.content_warning && (
+      {needsGate && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/35 px-3 py-2">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{post.content_warning}</span>
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {effectiveCw || ratingBadge || t("pages.posts.nsfwBadge")}
+          </span>
           <Button variant="outline" size="sm" onClick={() => setRevealed((value) => !value)}>
             {revealed ? t("pages.posts.hideContent") : t("pages.posts.showContent")}
           </Button>
@@ -66,7 +128,13 @@ export function PostCard({ post }: { post: Post }) {
           {post.content && (
             <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6">{post.content}</p>
           )}
-          {post.attachments.length > 0 && <PostAttachments attachments={post.attachments} />}
+          {post.attachments.length > 0 && (
+            <PostAttachments
+              attachments={post.attachments}
+              showSensitive={showSensitive}
+              fallbackGif={postHasGifOnly}
+            />
+          )}
         </>
       )}
 
@@ -153,6 +221,7 @@ function PostAvatar({ post }: { post: Post }) {
         alt={name}
         loading="lazy"
         decoding="async"
+        referrerPolicy={isExternalUrl(post.author_avatar_url) ? "no-referrer" : undefined}
         onError={() => setError(true)}
         className="h-10 w-10 shrink-0 rounded-full object-cover"
       />
@@ -165,7 +234,15 @@ function PostAvatar({ post }: { post: Post }) {
   );
 }
 
-function PostAttachments({ attachments }: { attachments: PostAttachment[] }) {
+function PostAttachments({
+  attachments,
+  showSensitive,
+  fallbackGif,
+}: {
+  attachments: PostAttachment[];
+  showSensitive: boolean;
+  fallbackGif: boolean;
+}) {
   const visible = attachments.slice(0, MAX_VISIBLE_ATTACHMENTS);
   const overflow = attachments.length - visible.length;
   const single = visible.length === 1;
@@ -180,10 +257,12 @@ function PostAttachments({ attachments }: { attachments: PostAttachment[] }) {
     >
       {visible.map((attachment, index) => (
         <PostAttachmentTile
-          key={attachment.position}
+          key={`${attachment.position}:${attachment.asset_key ?? attachment.remote_url}`}
           attachment={attachment}
+          showSensitive={showSensitive}
+          fallbackGif={fallbackGif}
           className={cn(
-            single ? "aspect-[4/3] max-h-[26rem]" : "aspect-square",
+            single ? "aspect-[16/10] max-h-[26rem]" : "aspect-square",
             visible.length === 3 && index === 0 && "row-span-2 aspect-auto"
           )}
           overflow={overflow > 0 && index === visible.length - 1 ? overflow : 0}
@@ -195,73 +274,169 @@ function PostAttachments({ attachments }: { attachments: PostAttachment[] }) {
 
 function PostAttachmentTile({
   attachment,
+  showSensitive,
+  fallbackGif,
   className,
   overflow,
 }: {
   attachment: PostAttachment;
+  showSensitive: boolean;
+  fallbackGif: boolean;
   className?: string;
   overflow: number;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState(false);
+  const { t } = useI18n();
   const isVideo = isVideoMedia(attachment.mime_type);
-  const isGif = isAnimatedGifMedia(attachment.source_type);
-  const videoSrc = isVideo && attachment.asset_key && attachment.asset_available
-    ? `/api/assets/${encodeURIComponent(attachment.asset_key)}/original${isGif ? "" : "#t=0.1"}`
-    : isVideo
-      ? attachment.remote_url
-      : "";
-  const src = attachment.thumb_url || attachment.preview_url || attachment.remote_url;
+  const isGif = isAnimatedGifMedia(attachment.source_type) || (isVideo && fallbackGif);
+
+  const imageCandidates = useMemo(() => {
+    const raw = isVideo
+      ? [attachment.thumb_url, attachment.preview_url, attachment.thumbnail_url]
+      : [attachment.thumb_url, attachment.preview_url, attachment.thumbnail_url, attachment.remote_url];
+    return dedupeUrls(raw).filter((url) => !looksLikeVideoUrl(url));
+  }, [attachment.preview_url, attachment.remote_url, attachment.thumb_url, attachment.thumbnail_url, isVideo]);
+
+  const videoCandidates = useMemo(() => {
+    if (!isVideo) return [];
+    const localOriginal =
+      attachment.asset_key && attachment.asset_available
+        ? attachment.original_url || `/api/assets/${encodeURIComponent(attachment.asset_key)}/original`
+        : null;
+    const raw = dedupeUrls([localOriginal, attachment.remote_url]);
+    return isGif ? raw : raw.map((url) => (url.includes("#") ? url : `${url}#t=0.1`));
+  }, [attachment.asset_available, attachment.asset_key, attachment.original_url, attachment.remote_url, isGif, isVideo]);
+
+  const preferVideoFirst = isVideo && (isGif || imageCandidates.length === 0) && videoCandidates.length > 0;
+  const [mode, setMode] = useState<"image" | "video" | "failed">(
+    preferVideoFirst ? "video" : imageCandidates.length > 0 ? "image" : videoCandidates.length > 0 ? "video" : "failed"
+  );
+  const [imgIdx, setImgIdx] = useState(0);
+  const [vidIdx, setVidIdx] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [mediaRevealed, setMediaRevealed] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  const currentImgSrc = mode === "image" ? imageCandidates[imgIdx] ?? "" : "";
+  const currentVidSrc = mode === "video" ? videoCandidates[vidIdx] ?? "" : "";
+  const posterSrc = imageCandidates[0] || undefined;
   const alt = attachment.description || attachment.asset_key || "";
+  const blurSensitive = attachment.is_sensitive && !showSensitive && !mediaRevealed;
+
+  useEffect(() => {
+    if (mode === "image" && imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true);
+    }
+  }, [mode, currentImgSrc]);
+
+  function handleImageError() {
+    setLoaded(false);
+    if (imgIdx + 1 < imageCandidates.length) {
+      setImgIdx((value) => value + 1);
+      return;
+    }
+    if (isVideo && videoCandidates.length > 0 && !preferVideoFirst) {
+      setMode("video");
+      setVidIdx(0);
+      return;
+    }
+    setMode("failed");
+  }
+
+  function handleVideoError() {
+    setLoaded(false);
+    if (vidIdx + 1 < videoCandidates.length) {
+      setVidIdx((value) => value + 1);
+      return;
+    }
+    if (preferVideoFirst && imageCandidates.length > 0) {
+      setMode("image");
+      setImgIdx(0);
+      return;
+    }
+    setMode("failed");
+  }
 
   const body = (
     <div className={cn("relative overflow-hidden rounded-lg bg-muted", className)}>
-      {isVideo && videoSrc && !error ? (
+      {mode === "video" && currentVidSrc ? (
         <video
-          src={videoSrc}
+          key={currentVidSrc}
+          src={currentVidSrc}
+          poster={posterSrc}
           autoPlay={isGif}
           loop={isGif}
           muted
           playsInline
           preload={isGif ? "auto" : "metadata"}
           onLoadedData={() => setLoaded(true)}
-          onError={() => setError(true)}
+          onError={handleVideoError}
           className={cn(
-            "absolute inset-0 h-full w-full object-cover transition-opacity duration-500",
-            loaded ? "opacity-100" : "opacity-0"
+            "absolute inset-0 h-full w-full object-cover transition-all duration-500",
+            loaded ? "opacity-100" : "opacity-0",
+            blurSensitive && "scale-110 blur-2xl"
           )}
         />
-      ) : src && !error ? (
+      ) : mode === "image" && currentImgSrc ? (
         <img
-          src={src}
+          ref={imgRef}
+          key={currentImgSrc}
+          src={currentImgSrc}
           alt={alt}
           loading="lazy"
           decoding="async"
+          referrerPolicy={isExternalUrl(currentImgSrc) ? "no-referrer" : undefined}
           onLoad={() => setLoaded(true)}
-          onError={() => setError(true)}
+          onError={handleImageError}
           className={cn(
-            "absolute inset-0 h-full w-full object-cover transition-opacity duration-500",
-            loaded ? "opacity-100" : "opacity-0"
+            "absolute inset-0 h-full w-full object-cover transition-all duration-500",
+            loaded ? "opacity-100" : "opacity-0",
+            blurSensitive && "scale-110 blur-2xl"
           )}
         />
       ) : (
-        <div className="absolute inset-0 grid place-items-center text-muted-foreground">
-          <ImageOff className="h-6 w-6" />
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-muted-foreground">
+          <ImageOff className="h-6 w-6 opacity-70" />
+          <span className="text-[11px]">{t("pages.posts.mediaUnavailable")}</span>
         </div>
       )}
-      {(src || videoSrc) && !loaded && !error && <div className="absolute inset-0 skeleton" />}
-      {isVideo && !isGif && !error && overflow === 0 && (
+
+      {mode !== "failed" && !loaded && <div className="absolute inset-0 skeleton" />}
+
+      {blurSensitive && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setMediaRevealed(true);
+          }}
+          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 bg-black/45 px-3 text-center text-white backdrop-blur-md transition-colors hover:bg-black/55"
+        >
+          <EyeOff className="h-5 w-5" />
+          <span className="text-xs font-medium">{t("pages.posts.revealSensitiveMedia")}</span>
+        </button>
+      )}
+
+      {isVideo && !isGif && mode !== "failed" && !blurSensitive && overflow === 0 && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
           <span className="grid h-11 w-11 place-items-center rounded-full bg-black/55 text-white shadow-lg backdrop-blur-sm">
             <Play className="h-4 w-4 translate-x-[1px] fill-current" />
           </span>
         </div>
       )}
-      {isGif && !error && overflow === 0 && (
+
+      {isGif && mode !== "failed" && !blurSensitive && overflow === 0 && (
         <div className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white backdrop-blur-sm">
           GIF
         </div>
       )}
+
+      {attachment.is_sensitive && !blurSensitive && mode !== "failed" && (
+        <div className="pointer-events-none absolute right-1.5 top-1.5 rounded bg-rose-600/80 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white backdrop-blur-sm">
+          {t("pages.posts.nsfwBadge")}
+        </div>
+      )}
+
       {overflow > 0 && (
         <div className="absolute inset-0 grid place-items-center bg-black/55 text-sm font-medium text-white">
           +{overflow}

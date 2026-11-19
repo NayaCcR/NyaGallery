@@ -94,14 +94,23 @@ export function useTimeline(timeField: string, before: string | null, options: {
 export function usePosts(
   source: string = "",
   order: SearchOrder = "desc",
-  options: { q?: string; enabled?: boolean; sort?: PostSort } = {}
+  options: { q?: string; enabled?: boolean; sort?: PostSort; includeSensitive?: boolean } = {}
 ) {
   const query = options.q ?? "";
   const sort = options.sort ?? "posted_at";
+  const includeSensitive = Boolean(options.includeSensitive);
   return useInfiniteQuery<PostListResponse, Error>({
-    queryKey: ["posts", source, sort, order, query],
+    queryKey: ["posts", source, sort, order, query, includeSensitive],
     queryFn: ({ pageParam = 0 }) =>
-      NyaApi.posts({ limit: POSTS_PAGE_SIZE, offset: pageParam as number, source, q: query, sort, order }),
+      NyaApi.posts({
+        limit: POSTS_PAGE_SIZE,
+        offset: pageParam as number,
+        source,
+        q: query,
+        sort,
+        order,
+        include_sensitive: includeSensitive,
+      }),
     enabled: options.enabled ?? true,
     initialPageParam: 0,
     getNextPageParam: (last) =>

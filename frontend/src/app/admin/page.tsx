@@ -735,7 +735,7 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="container max-w-6xl space-y-6 py-10">
+    <div className="container max-w-[54rem] space-y-6 py-10">
       <header className="flex items-center gap-3">
         <span className="grid h-10 w-10 place-items-center rounded-lg bg-primary text-primary-foreground">
           <Database className="h-5 w-5" />
@@ -1033,7 +1033,7 @@ export default function AdminPage() {
         )}
 
         <main className="space-y-6">
-        {activeSection === "operations" && (
+        {activeSection === "operations" && canAccessAdminSection(me?.role, "operations") && (
           <AdminOperationsPanel
             isAdmin={isAdmin}
             busy={busy}

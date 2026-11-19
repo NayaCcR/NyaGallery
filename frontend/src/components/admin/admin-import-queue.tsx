@@ -15,7 +15,7 @@ import { NyaApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { ImportConfigResponse, ImportJob } from "@/lib/types";
 
-type Source = "local_directory" | "url_list";
+type Source = "local_directory" | "url_list" | "s3" | "webdav";
 const ACTIVE = new Set(["queued", "running"]);
 
 /** Web import queue: create a job (allowed server folder or URL list) and watch it run in the background. */
@@ -27,6 +27,14 @@ export function AdminImportQueue() {
   const [source, setSource] = useState<Source>("local_directory");
   const [path, setPath] = useState("");
   const [urls, setUrls] = useState("");
+  const [endpoint, setEndpoint] = useState("");
+  const [bucket, setBucket] = useState("");
+  const [region, setRegion] = useState("us-east-1");
+  const [prefix, setPrefix] = useState("");
+  const [accessKeyId, setAccessKeyId] = useState("");
+  const [accessKeySecret, setAccessKeySecret] = useState("");
+  const [davUsername, setDavUsername] = useState("");
+  const [davPassword, setDavPassword] = useState("");
   const [recursive, setRecursive] = useState(true);
   const [makePublic, setMakePublic] = useState(false);
   const [generateCache, setGenerateCache] = useState(true);
@@ -64,13 +72,22 @@ export function AdminImportQueue() {
   }, [hasActive, refresh]);
 
   const localDisabled = (config?.allowed_roots.length ?? 0) === 0;
-  const canCreate = source === "local_directory" ? Boolean(path.trim()) && !localDisabled : Boolean(urls.trim());
+  const canCreate =
+    source === "local_directory"
+      ? Boolean(path.trim()) && !localDisabled
+      : source === "s3"
+        ? Boolean(endpoint.trim() && bucket.trim())
+        : source === "webdav"
+          ? Boolean(endpoint.trim())
+          : Boolean(urls.trim());
 
   async function create() {
     setCreating(true);
     try {
       const sourceConfig: Record<string, unknown> = { visibility: makePublic ? "public" : "private", generate_cache: generateCache, skip_duplicates: skipDuplicates };
       if (source === "local_directory") Object.assign(sourceConfig, { path: path.trim(), recursive });
+      else if (source === "s3") Object.assign(sourceConfig, { endpoint: endpoint.trim(), bucket: bucket.trim(), region: region.trim() || "us-east-1", prefix: prefix.trim(), access_key_id: accessKeyId.trim(), access_key_secret: accessKeySecret });
+      else if (source === "webdav") Object.assign(sourceConfig, { endpoint: endpoint.trim(), root_path: prefix.trim(), username: davUsername.trim(), password: davPassword });
       else sourceConfig.urls = urls.split(/\s+/).filter(Boolean);
       const job = await NyaApi.createImportJob(source, sourceConfig);
       setJobs((current) => [job, ...current]);
@@ -109,6 +126,8 @@ export function AdminImportQueue() {
           options={[
             { value: "local_directory" as Source, label: t("admin.importQueue.sources.local_directory"), disabled: localDisabled },
             { value: "url_list" as Source, label: t("admin.importQueue.sources.url_list") },
+            { value: "s3" as Source, label: "S3" },
+            { value: "webdav" as Source, label: "WebDAV" },
           ]}
         />
         {source === "local_directory" ? (
@@ -123,6 +142,58 @@ export function AdminImportQueue() {
                 </button>
               ))}
             </p>
+          </div>
+        ) : source === "s3" ? (
+          <div className="space-y-2">
+            <div className="space-y-1">
+              <Label>Endpoint</Label>
+              <Input type="url" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://s3.amazonaws.com" className="font-mono text-xs" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label>Bucket</Label>
+                <Input value={bucket} onChange={(event) => setBucket(event.target.value)} placeholder="my-gallery" className="font-mono text-xs" />
+              </div>
+              <div className="space-y-1">
+                <Label>Region</Label>
+                <Input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="us-east-1" className="font-mono text-xs" />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Prefix</Label>
+              <Input value={prefix} onChange={(event) => setPrefix(event.target.value)} placeholder="archive/" className="font-mono text-xs" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label>Access Key ID</Label>
+                <Input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} className="font-mono text-xs" />
+              </div>
+              <div className="space-y-1">
+                <Label>Secret Key</Label>
+                <Input type="password" value={accessKeySecret} onChange={(event) => setAccessKeySecret(event.target.value)} className="font-mono text-xs" />
+              </div>
+            </div>
+          </div>
+        ) : source === "webdav" ? (
+          <div className="space-y-2">
+            <div className="space-y-1">
+              <Label>WebDAV Endpoint</Label>
+              <Input type="url" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://dav.example.com/remote.php/dav/files/user" className="font-mono text-xs" />
+            </div>
+            <div className="space-y-1">
+              <Label>Root Path</Label>
+              <Input value={prefix} onChange={(event) => setPrefix(event.target.value)} placeholder="Photos/2026" className="font-mono text-xs" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label>{t("auth.username")}</Label>
+                <Input value={davUsername} onChange={(event) => setDavUsername(event.target.value)} className="text-xs" />
+              </div>
+              <div className="space-y-1">
+                <Label>{t("auth.password")}</Label>
+                <Input type="password" value={davPassword} onChange={(event) => setDavPassword(event.target.value)} className="text-xs" />
+              </div>
+            </div>
           </div>
         ) : (
           <div className="space-y-1.5">

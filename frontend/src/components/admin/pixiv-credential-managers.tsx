@@ -4,6 +4,7 @@ import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { EmptyLine } from "@/components/admin/admin-fields";
 import { useI18n } from "@/components/providers/locale-provider";
 import { cn } from "@/lib/utils";
@@ -44,18 +45,20 @@ export function PixivTokenManager({
     <div className="space-y-2 rounded-md border border-border/70 bg-background/50 p-3">
       <div className="space-y-1.5">
         <Label>{t("admin.pixiv.savedTokenLabel")}</Label>
-        <select
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm focus-ring"
-          value={selectedTokenId ?? ""}
-          onChange={(event) => onSelect(event.target.value ? Number(event.target.value) : null)}
-        >
-          <option value="">{t("admin.pixiv.savedTokenNone")}</option>
-          {activeTokens.map((token) => (
-            <option key={token.id} value={token.id}>
-              {pixivTokenDisplayName(token)}
-            </option>
-          ))}
-        </select>
+        <SelectMenu
+          ariaLabel={t("admin.pixiv.savedTokenLabel")}
+          value={selectedTokenId ? String(selectedTokenId) : ""}
+          align="start"
+          fullWidth
+          onValueChange={(next) => onSelect(next ? Number(next) : null)}
+          options={[
+            { value: "", label: t("admin.pixiv.savedTokenNone") },
+            ...activeTokens.map((token) => ({
+              value: String(token.id),
+              label: pixivTokenDisplayName(token),
+            })),
+          ]}
+        />
       </div>
       <div className="grid gap-2 sm:grid-cols-[1fr_auto] lg:grid-cols-1">
         <Input
@@ -172,18 +175,20 @@ export function PixivCookieManager({
     <div className="space-y-2 rounded-md border border-border/70 bg-background/50 p-3">
       <div className="space-y-1.5">
         <Label>{t("admin.pixiv.savedCookieLabel")}</Label>
-        <select
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm focus-ring"
-          value={selectedCookieId ?? ""}
-          onChange={(event) => onSelect(event.target.value ? Number(event.target.value) : null)}
-        >
-          <option value="">{t("admin.pixiv.savedCookieNone")}</option>
-          {activeCookies.map((cookie) => (
-            <option key={cookie.id} value={cookie.id}>
-              {pixivCookieDisplayName(cookie)}
-            </option>
-          ))}
-        </select>
+        <SelectMenu
+          ariaLabel={t("admin.pixiv.savedCookieLabel")}
+          value={selectedCookieId ? String(selectedCookieId) : ""}
+          align="start"
+          fullWidth
+          onValueChange={(next) => onSelect(next ? Number(next) : null)}
+          options={[
+            { value: "", label: t("admin.pixiv.savedCookieNone") },
+            ...activeCookies.map((cookie) => ({
+              value: String(cookie.id),
+              label: pixivCookieDisplayName(cookie),
+            })),
+          ]}
+        />
       </div>
       <div className="grid gap-2 sm:grid-cols-[1fr_auto] lg:grid-cols-1">
         <Input
