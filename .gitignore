@@ -1,3 +1,35 @@
+# Runtime data & local configuration
+/storage/
+/.runtime/
+/run/
+config.yaml
+nyagallery.toml
+.env
+.env.local
+.env.*.local
+
+# Go & WASM build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.wasm
+coverage.out
+
+# Node / Web SPA / Legacy Frontend / Docs site
+node_modules/
+web/out/
+web/.vite/
+frontend/.next/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
+*.tsbuildinfo
+dist/
+build/
+
+# Python (legacy core & v2 plugins)
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -6,20 +38,20 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
-dist/
-build/
-storage/
-frontend/node_modules/
-frontend/.next/
-frontend/tsconfig.tsbuildinfo
-nyagallery.toml
 _sec_probe*.py
-/.vscode
+
+# Local-only tests & docs
+*_test.go
+tests/
+frontend/tests/
+web/tests/
+docs/ROADMAP.md
+docs/local/
 /*.md
 !/README.md
 !/READMORE.md
-docs/ROADMAP.md
-docs/local/
-tests/
-frontend/tests/
-run/
+
+# Editor & OS
+/.vscode
+.DS_Store
+Thumbs.db
