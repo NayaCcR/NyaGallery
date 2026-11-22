@@ -1,0 +1,68 @@
+http:
+  address: ":8080"
+  public_base_url: "http://127.0.0.1:8080"
+  read_timeout: "30s"
+  write_timeout: "120s"
+
+database:
+  driver: "sqlite"
+  path: "./storage/nyagallery-v2.db"
+  # PostgreSQL example:
+  # driver: "postgres"
+  # host: "127.0.0.1"
+  # port: 5432
+  # name: "nyagallery"
+  # user: "nyagallery"
+  # password: ""
+  # ssl_mode: "disable"
+  # MySQL example:
+  # driver: "mysql"
+  # host: "127.0.0.1"
+  # port: 3306
+  # name: "nyagallery"
+  # user: "nyagallery"
+  # password: ""
+  # charset: "utf8mb4"
+  # timezone: "UTC"
+  max_connections: 10
+
+security:
+  master_key: ""
+  cookie_key: ""
+  secure_cookies: false
+  hsts_enabled: false
+  registration_mode: "closed" # closed | open | invite
+  allow_guest_view: true
+
+redis:
+  enabled: false
+  host: "127.0.0.1"
+  port: 6379
+  username: ""
+  password: ""
+  db: 0
+
+storage:
+  root: "./storage"
+  default_strategy: "local"
+  metadata_backend: "file" # file | database
+  max_upload_mb: 512
+
+media:
+  ffmpeg_path: ""
+  preview_max_edge: 1800
+  thumb_max_edge: 420
+  exif_timezone: "UTC"
+  keep_ugoira_zip: true
+  transcode_workers: 2
+
+plugins:
+  enabled: true
+  directory: "./storage/plugins"
+  runtimes_dir: "./storage/runtimes"
+  # Optional explicit Python interpreter (supports Conda envs, e.g. C:\ProgramData\miniconda3\envs\nyagallery-run\python.exe)
+  python_path: ""
+  # Optional explicit uv binary path (auto-detects storage/runtimes/uv, ./uv, and PATH when empty)
+  uv_path: ""
+  # Automatically download portable uv into storage/runtimes/uv when a Python plugin needs it
+  auto_bootstrap_uv: false
