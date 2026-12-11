@@ -1,0 +1,45 @@
+{
+  "id": "pixiv-scraper",
+  "name": "Pixiv Archiver",
+  "version": "2.0.0",
+  "api_version": "2",
+  "description": "Declarative Pixiv artwork & Ugoira scraper supporting multi-page illustrations, R-18/AI metadata, and optional cross-language tag translation.",
+  "author": "NyaGallery",
+  "runtime": "python>=3.11",
+  "env_scope": "shared",
+  "entry": "main.py",
+  "dependencies": [],
+  "permissions": ["network", "write_assets", "credentials", "services"],
+  "optional_requires": ["service:tag-translate"],
+  "provides": ["scraper:pixiv"],
+  "url_patterns": [
+    "^https?://(?:www\\.)?pixiv\\.net/(?:[a-z]{2}/)?artworks/(\\d+)",
+    "^pixiv:(\\d+)$"
+  ],
+  "config_schema": [
+    {
+      "key": "phpsessid",
+      "type": "secret",
+      "label": "PHPSESSID Cookie",
+      "description": "Required for R-18 artworks and full-resolution page access.",
+      "placeholder": "12345678_xxxxxxxxxxxxxxxx"
+    },
+    {
+      "key": "proxy_url",
+      "type": "string",
+      "label": "HTTP / SOCKS Proxy URL",
+      "placeholder": "http://127.0.0.1:7890"
+    },
+    {
+      "key": "lang",
+      "type": "select",
+      "label": "Pixiv API Tag Language",
+      "default": "zh",
+      "options": [
+        { "value": "zh", "label": "简体中文 (zh)" },
+        { "value": "en", "label": "English (en)" },
+        { "value": "ja", "label": "日本語 (ja)" }
+      ]
+    }
+  ]
+}

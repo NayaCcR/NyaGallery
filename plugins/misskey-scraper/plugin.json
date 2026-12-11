@@ -1,0 +1,38 @@
+{
+  "id": "misskey-scraper",
+  "name": "Misskey Archiver",
+  "version": "2.0.0",
+  "api_version": "2",
+  "description": "Declarative Misskey / Fediverse note & media archiver supporting multi-instance hosts.",
+  "author": "NyaGallery",
+  "runtime": "python>=3.11",
+  "env_scope": "shared",
+  "entry": "main.py",
+  "dependencies": [],
+  "permissions": ["network", "write_assets", "credentials"],
+  "provides": ["scraper:misskey"],
+  "url_patterns": [
+    "^https?://([^/]+)/notes/([A-Za-z0-9]+)"
+  ],
+  "config_schema": [
+    {
+      "key": "default_host",
+      "type": "string",
+      "label": "Default Misskey Instance Host",
+      "default": "misskey.io",
+      "placeholder": "misskey.io"
+    },
+    {
+      "key": "api_token",
+      "type": "secret",
+      "label": "API Access Token (optional)",
+      "description": "Optional token for higher rate limits or followers-only notes."
+    },
+    {
+      "key": "proxy_url",
+      "type": "string",
+      "label": "HTTP / SOCKS Proxy URL",
+      "placeholder": "http://127.0.0.1:7890"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "id": "x-scraper",
+  "name": "X / Twitter Archiver",
+  "version": "2.0.0",
+  "api_version": "2",
+  "description": "Declarative X/Twitter post & media archiver yielding both Posts and high-resolution ArtworkRecords.",
+  "author": "NyaGallery",
+  "runtime": "python>=3.11",
+  "env_scope": "shared",
+  "entry": "main.py",
+  "dependencies": [],
+  "permissions": ["network", "write_assets", "credentials", "services"],
+  "optional_requires": ["service:tag-translate"],
+  "provides": ["scraper:x"],
+  "url_patterns": [
+    "^https?://(?:www\\.|mobile\\.)?(?:x|twitter)\\.com/([^/]+)/status/(\\d+)"
+  ],
+  "config_schema": [
+    {
+      "key": "auth_token",
+      "type": "secret",
+      "label": "X auth_token Cookie (optional)",
+      "description": "Optional authenticated cookie for protected/sensitive posts."
+    },
+    {
+      "key": "ct0",
+      "type": "secret",
+      "label": "X ct0 CSRF Cookie (optional)"
+    },
+    {
+      "key": "api_host",
+      "type": "string",
+      "label": "Metadata API Host",
+      "default": "https://api.fxtwitter.com",
+      "placeholder": "https://api.fxtwitter.com"
+    },
+    {
+      "key": "proxy_url",
+      "type": "string",
+      "label": "HTTP / SOCKS Proxy URL",
+      "placeholder": "http://127.0.0.1:7890"
+    }
+  ]
+}

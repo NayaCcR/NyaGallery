@@ -1,0 +1,32 @@
+{
+  "id": "fanbox-scraper",
+  "name": "FANBOX Archiver",
+  "version": "2.0.0",
+  "api_version": "2",
+  "description": "Declarative Pixiv FANBOX post & attachment archiver with FANBOXSESSID authentication.",
+  "author": "NyaGallery",
+  "runtime": "python>=3.11",
+  "env_scope": "shared",
+  "entry": "main.py",
+  "dependencies": [],
+  "permissions": ["network", "write_assets", "credentials"],
+  "provides": ["scraper:fanbox"],
+  "url_patterns": [
+    "^https?://([a-zA-Z0-9_-]+)\\.fanbox\\.cc/posts/(\\d+)",
+    "^https?://(?:www\\.)?fanbox\\.cc/@([a-zA-Z0-9_-]+)/posts/(\\d+)"
+  ],
+  "config_schema": [
+    {
+      "key": "session_id",
+      "type": "secret",
+      "label": "FANBOXSESSID Cookie",
+      "description": "Required for supporter-only posts and full-resolution attachments."
+    },
+    {
+      "key": "proxy_url",
+      "type": "string",
+      "label": "HTTP / SOCKS Proxy URL",
+      "placeholder": "http://127.0.0.1:7890"
+    }
+  ]
+}
