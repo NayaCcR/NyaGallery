@@ -1,0 +1,100 @@
+name: Release Go Single Binary
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label"
+        required: false
+        default: "snapshot"
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Build Web SPA
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "@nayaccr:registry=https://npm.pkg.github.com" >> web/.npmrc
+          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" >> web/.npmrc
+          pnpm -C web install --frozen-lockfile
+          pnpm -C web typecheck
+          pnpm -C web build
+
+      - name: Build Example WASM Plugin
+        run: |
+          (cd examples/plugins/tag-translator-wasm && GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -o plugin.wasm .)
+
+      - name: Run Go Vet
+        run: CGO_ENABLED=0 go vet ./...
+
+      - name: Cross-Compile Single Binaries (embed_web)
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME:-${{ github.event.inputs.version }}}"
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            EXT=""
+            if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+            STAGE="dist/nyagallery-${VERSION}-${GOOS}-${GOARCH}"
+            mkdir -p "$STAGE"
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
+              go build -tags embed_web -trimpath -ldflags="-s -w" \
+              -o "${STAGE}/nyagallery${EXT}" ./cmd/nyagallery
+            cp config.example.yaml "$STAGE/"
+            cp -R plugins "$STAGE/plugins"
+            if [ "$GOOS" = "windows" ]; then
+              (cd dist && zip -qr "nyagallery-${VERSION}-${GOOS}-${GOARCH}.zip" "nyagallery-${VERSION}-${GOOS}-${GOARCH}")
+            else
+              tar -C dist -czf "dist/nyagallery-${VERSION}-${GOOS}-${GOARCH}.tar.gz" "nyagallery-${VERSION}-${GOOS}-${GOARCH}"
+            fi
+          done
+          (cd dist && sha256sum nyagallery-*.tar.gz nyagallery-*.zip > SHA256SUMS.txt)
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyagallery-release-binaries
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS.txt

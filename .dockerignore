@@ -1,0 +1,39 @@
+# VCS & editor files
+.git
+.github
+.vscode
+.idea
+.agents
+
+# Local runtime, secrets, databases & media
+storage/
+data/
+.runtime/
+dist/
+config.yaml
+nyagallery.toml
+*.db
+*.db-shm
+*.db-wal
+*.exe
+*.log
+
+# Legacy Python/Next.js codebase & local envs
+src/
+frontend/
+tests/
+docs/
+run/
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+review.md
+
+# Frontend build outputs & node_modules
+web/node_modules
+web/out
+web/.vite
+
+# Go local-only test files
+**/*_test.go

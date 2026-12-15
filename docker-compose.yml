@@ -1,0 +1,83 @@
+# NyaGallery Docker Compose
+#
+# Quick start (SQLite, single container):
+#   docker compose up -d
+#
+# With Redis cache & distributed rate limiting:
+#   docker compose --profile redis up -d
+#
+# With PostgreSQL + Redis (full stack):
+#   docker compose --profile full up -d
+#
+# First run opens the OOBE setup wizard at http://127.0.0.1:8080/setup.
+# To pre-bundle portable uv in the image:
+#   docker compose build --build-arg INSTALL_UV=true
+
+services:
+  nyagallery:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_UV: "${INSTALL_UV:-false}"
+        NPM_TOKEN: "${NPM_TOKEN:-}"
+    image: ghcr.io/nayaccr/nyagallery:latest
+    container_name: nyagallery
+    restart: unless-stopped
+    ports:
+      - "${NYAGALLERY_PORT:-8080}:8080"
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      NYAGALLERY_HTTP_ADDRESS: ":8080"
+      NYAGALLERY_STORAGE_ROOT: "/app/data/storage"
+      NYAGALLERY_PLUGINS_DIR: "/app/data/storage/plugins"
+      NYAGALLERY_PLUGINS_RUNTIMES_DIR: "/app/data/storage/runtimes"
+      # Optional: override config.yaml via environment variables
+      # NYAGALLERY_PUBLIC_BASE_URL: "https://gallery.example.com"
+      # NYAGALLERY_REDIS_ENABLED: "true"
+      # NYAGALLERY_REDIS_HOST: "redis"
+      # NYAGALLERY_REDIS_PORT: "6379"
+      # NYAGALLERY_PLUGINS_AUTO_BOOTSTRAP_UV: "true"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: nyagallery-redis
+    profiles: ["redis", "full"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: nyagallery-postgres
+    profiles: ["postgres", "full"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-nyagallery}"
+      POSTGRES_USER: "${POSTGRES_USER:-nyagallery}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-nyagallery_change_me}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nyagallery} -d ${POSTGRES_DB:-nyagallery}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  redis_data:
+  postgres_data:
