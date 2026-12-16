@@ -1,0 +1,10 @@
+packages:
+  - .
+
+allowBuilds:
+  esbuild: true
+  unrs-resolver: true
+
+minimumReleaseAgeExclude:
+  - '@nayaccr/theme@0.2.0 || 0.2.1'
+  - '@nayaccr/ui@0.2.0 || 0.3.0'
