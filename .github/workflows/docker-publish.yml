@@ -1,13 +1,10 @@
 name: Publish Docker Image
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Additional Docker tag to publish (e.g. edge)"
+        description: "Docker tag to publish (e.g. v1.1.0 or edge)"
         required: false
         default: "edge"
       install_uv:
@@ -65,6 +62,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
             INSTALL_UV=${{ github.event.inputs.install_uv || 'false' }}
           secrets: |
             npm_token=${{ secrets.GITHUB_TOKEN }}

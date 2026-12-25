@@ -1,6 +1,7 @@
 BINARY := nyagallery
 OUT_DIR := .runtime
-LDFLAGS := -s -w
+VERSION ?= 1.1.0
+LDFLAGS := -s -w -X main.appCLIVersion=$(VERSION)
 
 .PHONY: web wasm build build-embed test vet clean
 

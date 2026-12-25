@@ -17,7 +17,7 @@ import (
 	"github.com/nayaccr/nyagallery/internal/tags"
 )
 
-const appCLIVersion = "2.0.0-go"
+var appCLIVersion = "1.1.0"
 
 func printRootHelp() {
 	fmt.Print(`NyaGallery Go Core CLI

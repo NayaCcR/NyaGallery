@@ -16,7 +16,7 @@ func (s *Server) handleOpenAPISpec(w http.ResponseWriter, r *http.Request) {
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":       "NyaGallery Headless API",
-			"version":     "2.0.0",
+			"version":     "1.1.0",
 			"description": "Self-contained Go single-binary illustration archive & Booru gallery REST API.",
 		},
 		"servers": []map[string]any{

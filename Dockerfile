@@ -12,7 +12,7 @@ ENV PATH="$PNPM_HOME:$PATH"
 
 RUN corepack enable && corepack prepare pnpm@11.13.1 --activate
 
-COPY web/package.json web/pnpm-lock.yaml web/.npmrc ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml web/.npmrc ./
 
 # Optional GitHub Packages token for @nayaccr/* scoped packages.
 # Prefer BuildKit secret (`--secret id=npm_token,env=GITHUB_TOKEN`) or fallback ARG.
@@ -44,16 +44,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY migrations/ ./migrations/
-COPY web/embed.go web/embed_dev.go ./web/
+COPY web/embed.go web/embed_stub.go ./web/
 COPY --from=web-builder /src/web/out ./web/out
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
+ARG APP_VERSION=1.1.0
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -tags embed_web -trimpath -ldflags="-s -w" \
+    go build -tags embed_web -trimpath -ldflags="-s -w -X main.appCLIVersion=${APP_VERSION}" \
     -o /out/nyagallery ./cmd/nyagallery
 
 # ==============================================================================

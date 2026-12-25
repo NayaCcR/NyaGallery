@@ -43,9 +43,9 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "@nayaccr:registry=https://npm.pkg.github.com" >> web/.npmrc
-          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" >> web/.npmrc
+          printf '\n//npm.pkg.github.com/:_authToken=%s\n' "${NODE_AUTH_TOKEN}" >> web/.npmrc
           pnpm -C web install --frozen-lockfile
+          sed -i '/_authToken=/d' web/.npmrc
           pnpm -C web typecheck
           pnpm -C web build
 
@@ -59,9 +59,14 @@ jobs:
       - name: Cross-Compile Single Binaries (embed_web)
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME:-${{ github.event.inputs.version }}}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${{ github.event.inputs.version }}"
+          fi
+          APP_VERSION="${VERSION#v}"
           mkdir -p dist
-          for target in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             GOOS="${target%/*}"
             GOARCH="${target#*/}"
             EXT=""
@@ -69,10 +74,12 @@ jobs:
             STAGE="dist/nyagallery-${VERSION}-${GOOS}-${GOARCH}"
             mkdir -p "$STAGE"
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-              go build -tags embed_web -trimpath -ldflags="-s -w" \
+              go build -tags embed_web -trimpath -ldflags="-s -w -X main.appCLIVersion=${APP_VERSION}" \
               -o "${STAGE}/nyagallery${EXT}" ./cmd/nyagallery
             cp config.example.yaml "$STAGE/"
             cp -R plugins "$STAGE/plugins"
+            mkdir -p "$STAGE/sdk"
+            cp -R sdk/python "$STAGE/sdk/python"
             if [ "$GOOS" = "windows" ]; then
               (cd dist && zip -qr "nyagallery-${VERSION}-${GOOS}-${GOARCH}.zip" "nyagallery-${VERSION}-${GOOS}-${GOARCH}")
             else
@@ -94,6 +101,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          generate_release_notes: true
           files: |
             dist/*.tar.gz
             dist/*.zip
