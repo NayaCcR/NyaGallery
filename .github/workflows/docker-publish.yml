@@ -65,6 +65,6 @@ jobs:
             APP_VERSION=${{ steps.meta.outputs.version }}
             INSTALL_UV=${{ github.event.inputs.install_uv || 'false' }}
           secrets: |
-            npm_token=${{ secrets.GITHUB_TOKEN }}
+            npm_token=${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
